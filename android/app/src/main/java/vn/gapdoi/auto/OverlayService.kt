@@ -200,6 +200,7 @@ class OverlayService : Service() {
             addView(playBtn)
             addView(chip("Chỉnh") { startCalibration() })
             addView(chip("Màu") { learn() })
+            addView(chip("Nút") { teachButton() })
             addView(speedBtn)
             addView(chip("✕") { stopSelf() })
         }
@@ -264,6 +265,7 @@ class OverlayService : Service() {
         var before: Board? = null // bàn trước nước vừa bắn, để đoán số khi gặp màu mới
         var shotValue = 0L
         var shotCol = -1
+        var buttonTaps = 0 // số lần bấm nút liên tiếp mà bàn chưa đọc lại được
         while (playing) {
             val bmp = grabFresh() ?: run { Thread.sleep(200); null } ?: continue
             val rd = Vision.read(bmp, cal, pal)
@@ -277,12 +279,21 @@ class OverlayService : Service() {
                     lastKey = null
                     continue
                 }
+                if (pressButton(bmp)) {
+                    if (++buttonTaps > 5) { stopPlaying("Bấm nút 5 lần mà bảng không đóng"); return }
+                    waits = 0; lastKey = null; continue
+                }
+                if (waits < 24) { waits++; Thread.sleep(250); continue } // chờ thêm: bảng có thể đang hiện dần
                 // không đoán được: khối mới hoặc ô trống chưa dạy
                 stopPlaying("${Vision.cluster(rd.unknown).size} màu lạ: bấm Màu để dạy")
                 main.post { showCheck(rd, cal, "Bot dừng vì gặp màu chưa học (dấu ?). Bấm Màu để dạy:") }
                 return
             }
             if (!rd.ready) {
+                if (waits > 6 && pressButton(bmp)) {
+                    if (++buttonTaps > 5) { stopPlaying("Bấm nút 5 lần mà bảng không đóng"); return }
+                    waits = 0; lastKey = null; continue
+                }
                 waits++
                 if (waits % 10 == 0) setStatus("Đang chờ bàn chơi đứng yên… (${waits / 4}s)")
                 Thread.sleep(250)
@@ -291,6 +302,7 @@ class OverlayService : Service() {
             val key = rd.key()
             if (key != lastKey) { lastKey = key; Thread.sleep(160); continue } // cần hai lần đọc giống nhau
             waits = 0
+            buttonTaps = 0
             val board = Board(cal.cols, cal.rows, Array(cal.cols) { rd.grid[it].copyOf() })
             val col = Bot.choose(board, rd.current, rd.next.takeIf { it > 0 })
             if (col < 0) {
@@ -333,6 +345,64 @@ class OverlayService : Service() {
         val v = AutoLearn.guess(known, predicted) ?: return null
         pal.entries.add(Swatch(main.first.rgb, v))
         return v
+    }
+
+    /** Bàn không đọc được: nếu một nút đã dạy đang hiện (đúng màu, đúng chỗ) thì bấm nó và chờ bảng đóng. */
+    private fun pressButton(bmp: Bitmap): Boolean {
+        val b = store.buttons.firstOrNull { Palette.dist(Vision.patch(bmp, it.x, it.y), it.rgb) < 28 } ?: return false
+        val tap = TapService.instance ?: return false
+        tap.tap(b.x, b.y)
+        setStatus("Bấm nút đóng bảng…")
+        Thread.sleep(1600)
+        return true
+    }
+
+    // ---------- dạy nút đóng bảng ----------
+
+    @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+    private fun teachButton() {
+        stopPlaying()
+        closeCheck()
+        panel?.visibility = View.INVISIBLE
+        main.postDelayed({
+            Thread {
+                val bmp = grabFresh() // chụp trước khi hiện lớp chạm, để lấy đúng màu nút
+                main.post {
+                    if (bmp == null) { panel?.visibility = View.VISIBLE; setStatus("Chưa chụp được màn hình"); return@post }
+                    val root = FrameLayout(this)
+                    val text = TextView(this).apply {
+                        setTextColor(Color.WHITE); textSize = 15f; setBackgroundColor(Color.argb(225, 33, 24, 44)); setPadding(dp(14), dp(10), dp(14), dp(10))
+                        text = "Chạm vào nút bot cần tự bấm khi bảng này hiện (vd nút Play xanh của bảng Level up).\nĐã dạy ${store.buttons.size} nút."
+                    }
+                    val bar = LinearLayout(this).apply {
+                        setBackgroundColor(Color.argb(225, 33, 24, 44)); setPadding(dp(8), dp(4), dp(8), dp(4))
+                        addView(button("Huỷ") { closeTeach(root) })
+                        addView(button("Xoá hết nút") { store.buttons = emptyList(); setStatus("Đã xoá các nút"); closeTeach(root) })
+                    }
+                    val touch = View(this)
+                    touch.setOnTouchListener { _, e ->
+                        if (e.action == MotionEvent.ACTION_UP) {
+                            val rgb = Vision.patch(bmp, e.rawX, e.rawY)
+                            store.buttons = store.buttons + ScreenButton(e.rawX, e.rawY, rgb)
+                            closeTeach(root)
+                            setStatus("Đã lưu nút (${store.buttons.size}). Tự bấm nút đó, rồi ▶")
+                        }
+                        true
+                    }
+                    root.addView(touch, FrameLayout.LayoutParams(-1, -1))
+                    root.addView(text, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+                    root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+                    wm.addView(root, overlayParams(-1, -1).apply { flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS })
+                    calibView = root
+                }
+            }.start()
+        }, 250)
+    }
+
+    private fun closeTeach(root: View) {
+        runCatching { wm.removeView(root) }
+        if (calibView === root) calibView = null
+        panel?.visibility = View.VISIBLE
     }
 
     private fun label(v: Long): String {

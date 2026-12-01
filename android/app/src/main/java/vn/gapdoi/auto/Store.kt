@@ -41,7 +41,21 @@ class Store(ctx: Context) {
             prefs.edit().putString("palette", a.toString()).apply()
         }
 
+    /** Nút đóng bảng (Level up, mở khối mới…): bot bấm khi bàn không đọc được mà điểm này đúng màu đã lưu. */
+    var buttons: List<ScreenButton>
+        get() {
+            val a = JSONArray(prefs.getString("buttons", "[]"))
+            return List(a.length()) { val o = a.getJSONObject(it); ScreenButton(o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getInt("rgb")) }
+        }
+        set(v) {
+            val a = JSONArray()
+            v.forEach { a.put(JSONObject().put("x", it.x.toDouble()).put("y", it.y.toDouble()).put("rgb", it.rgb)) }
+            prefs.edit().putString("buttons", a.toString()).apply()
+        }
+
     var tapDelayMs: Long
         get() = prefs.getLong("tapDelay", 700)
         set(v) = prefs.edit().putLong("tapDelay", v).apply()
 }
+
+data class ScreenButton(val x: Float, val y: Float, val rgb: Int)

@@ -53,6 +53,8 @@ ghi **toàn bộ màn hình**). Rồi mở game:
 - **Tự học khối mới** khi đang chơi: gặp đúng một màu lạ ở 1–2 chỗ, bot đoán số của nó bằng cách mô phỏng nước vừa
   bắn (bắt được cả cú ghép nhảy cóc 64 ×3 → 256), không được thì lấy giá trị kế tiếp của dãy nhân đôi đã học
   (2…64 → 128). Nhiều màu lạ cùng lúc (bảng Level up, quảng cáo) thì bot đứng chờ, không học.
+- **Nút**: khi một bảng che bàn chơi (Level up, mở khối mới), bấm Nút rồi chạm vào nút cần bấm (vd nút Play xanh).
+  Về sau, khi bàn không đọc được mà điểm đó đúng màu đã lưu, bot tự bấm rồi chơi tiếp (bấm 5 lần không đóng thì dừng).
 - **▶ / ■** chơi / dừng; **Chậm/Vừa/Nhanh** đổi thời gian chờ giữa hai lần bắn.
 
 Build lại (cần JDK 17+ và Android SDK 34):
