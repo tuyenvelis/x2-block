@@ -27,6 +27,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
+        // Android 9 trở xuống (LDPlayer): cần quyền này để lưu nhật ký vào Download/ và Pictures/
+        if (Build.VERSION.SDK_INT <= 28) requestPermissions(arrayOf("android.permission.WRITE_EXTERNAL_STORAGE"), 2)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(28), dp(20), dp(28)) }
         fun title(t: String) = TextView(this).apply { text = t; textSize = 24f; setTextColor(Color.rgb(33, 24, 44)) }
         fun body(t: String) = TextView(this).apply { text = t; textSize = 15f; setTextColor(Color.DKGRAY); setPadding(0, dp(6), 0, dp(6)) }
@@ -54,6 +56,11 @@ class MainActivity : Activity() {
             val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             @Suppress("DEPRECATION") startActivityForResult(mpm.createScreenCaptureIntent(), REQ_CAPTURE)
         })
+
+        col.addView(title("Nhật ký"))
+        col.addView(body("Mỗi lần bot dừng (■, ✕, thua, gặp màu lạ), nhật ký lượt chơi được lưu vào " +
+            (if (Build.VERSION.SDK_INT >= 29) "Download/AutoBanKhoi." else "Download/AutoBanKhoi và Pictures/AutoBanKhoi (LDPlayer: thư mục Pictures được chia sẻ ra máy tính).") +
+            " Máy này: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})."))
 
         col.addView(title("Cách dùng"))
         col.addView(body(

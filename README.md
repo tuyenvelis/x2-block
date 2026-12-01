@@ -58,7 +58,7 @@ ghi **toàn bộ màn hình**). Rồi mở game:
   và nút Play xanh không bị nhầm với nút xanh tốn kim cương. Khi bàn không đọc được mà cả 9 điểm khớp, bot tự bấm
   rồi chơi tiếp (bấm 5 lần không đóng thì dừng). Đừng dạy nút tốn kim cương.
 - **Nhật ký**: mỗi lần bot dừng (kể cả khi thua, lúc bảng thua đã che bàn chơi), app lưu nhật ký lượt chơi vào
-  `Download/AutoBanKhoi/log-….txt`: mỗi nước có bàn bot đọc, khối đang/kế tiếp, cột chọn, bàn bot dự đoán, và dòng
+  `Download/AutoBanKhoi/log-….txt` (Android 9 trở xuống, vd LDPlayer: cả `Pictures/AutoBanKhoi`, cần cấp quyền bộ nhớ): mỗi nước có bàn bot đọc, khối đang/kế tiếp, cột chọn, bàn bot dự đoán, và dòng
   `check` cho biết bàn thật ở nước sau có khớp dự đoán không (lệch = luật ghép của game khác luật bot đang dùng).
 - **Nhìn 3 nước**: sau 12 nước, bot ước lượng khối thứ ba theo tần suất các khối game vừa ra (60 khối gần nhất).
   Trên Gấp Đôi, bot nhìn 3 nước chơi hết 20.000 nước ở cả 2 ván đo, cùng ván đó bot nhìn 2 nước thua ở nước 7.061 và 9.726.

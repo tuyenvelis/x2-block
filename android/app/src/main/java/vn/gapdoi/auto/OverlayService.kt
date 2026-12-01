@@ -93,7 +93,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
-        playing = false
+        stopPlaying("Đã tắt") // lưu nhật ký nếu đang chơi
         (listOfNotNull(panel, calibView, dialog) + checkViews).forEach { runCatching { wm.removeView(it) } }
         vdisplay?.release()
         reader?.close()
@@ -256,15 +256,15 @@ class OverlayService : Service() {
 
     private fun stopPlaying(msg: String? = null) {
         playing = false
-        main.post { playBtn.text = "▶"; if (msg != null) status.text = msg }
+        main.post { if (::playBtn.isInitialized) { playBtn.text = "▶"; if (msg != null) status.text = msg } }
         // lưu nhật ký lượt chơi vào Download/AutoBanKhoi để xem lại các nước trước khi dừng/thua
         val l = log ?: return
         log = null
         if (l.moves == 0) return
         Thread {
-            val name = l.export(this)
+            val name = l.export(applicationContext)
             main.post {
-                status.text = (msg ?: "Đã dừng") + if (name != null) " · nhật ký: $name" else " · không lưu được nhật ký"
+                if (::status.isInitialized) status.text = (msg ?: "Đã dừng") + if (name != null) " · nhật ký: $name" else " · không lưu được nhật ký"
             }
         }.start()
     }

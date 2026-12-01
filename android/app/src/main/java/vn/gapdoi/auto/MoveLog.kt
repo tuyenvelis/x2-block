@@ -43,7 +43,11 @@ class MoveLog {
     val moves get() = lines.count { it.startsWith("{\"t\":\"move\"") }
     val mismatches get() = lines.count { it.contains("\"match\":false") }
 
-    /** Ghi ra Download/AutoBanKhoi/; trả tên file, hoặc null nếu lỗi. */
+    /**
+     * Ghi nhật ký ra bộ nhớ chung. Android 10+: Download/AutoBanKhoi (MediaStore, không cần quyền).
+     * Android 9 trở xuống (vd LDPlayer): Download/AutoBanKhoi và Pictures/AutoBanKhoi nếu có quyền ghi, không thì
+     * thư mục riêng của app. Trả các đường dẫn đã ghi, hoặc null nếu lỗi.
+     */
     fun export(ctx: Context): String? = runCatching {
         val name = "log-${stamp(started).replace(":", "").replace(" ", "-")}.txt"
         val bytes = (lines.joinToString("\n") + "\n").toByteArray()
@@ -55,12 +59,25 @@ class MoveLog {
             }
             val uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return null
             ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-            "Download/AutoBanKhoi/$name"
-        } else {
+            return "Download/AutoBanKhoi/$name"
+        }
+        val written = ArrayList<String>()
+        if (ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            for (type in arrayOf(Environment.DIRECTORY_DOWNLOADS, Environment.DIRECTORY_PICTURES)) {
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    val dir = File(Environment.getExternalStoragePublicDirectory(type), "AutoBanKhoi").apply { mkdirs() }
+                    File(dir, name).writeBytes(bytes)
+                    written.add("$type/AutoBanKhoi/$name")
+                }
+            }
+        }
+        if (written.isEmpty()) {
             val dir = File(ctx.getExternalFilesDir(null), "logs").apply { mkdirs() }
             File(dir, name).writeBytes(bytes)
-            "${dir.absolutePath}/$name"
+            written.add("${dir.absolutePath}/$name (chưa cấp quyền bộ nhớ)")
         }
+        written.joinToString(" và ")
     }.getOrNull()
 
     private fun stamp(d: Date) = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(d)
