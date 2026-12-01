@@ -60,4 +60,14 @@ class NumbersTest {
         assertFalse(Numbers.isWords("13 K"))
         assertFalse(Numbers.isWords("4096"))
     }
+
+    @Test fun labelsLikeTheGame() {
+        assertEquals("8192", Numbers.label(8192))
+        assertEquals("16K", Numbers.label(16384))
+        assertEquals("131K", Numbers.label(131072))
+        assertEquals("262K", Numbers.label(262144))
+        assertEquals("8M", Numbers.label(1L shl 23))
+        assertEquals("1B", Numbers.label(1L shl 30))
+        for (e in 1..60) assertEquals(1L shl e, Numbers.parse(Numbers.label(1L shl e))) // đọc lại đúng số
+    }
 }

@@ -430,12 +430,8 @@ class OverlayService : Service() {
         panel?.visibility = View.VISIBLE
     }
 
-    private fun label(v: Long): String {
-        val units = arrayOf("", "K", "M", "B", "T", "P", "E")
-        val e = exponent(v)
-        val k = if (e < 14) 0 else minOf(e / 10, units.size - 1)
-        return "${v shr (10 * k)}${units[k]}"
-    }
+    /** Viết số như X2 Blocks: dưới 10000 viết đủ, trên đó K/M/B/T = 1000 và cắt phần lẻ (131072 → 131K). */
+    private fun label(v: Long): String = Numbers.label(v)
 
     // ---------- hiệu chỉnh ----------
 
