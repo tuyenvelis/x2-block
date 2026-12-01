@@ -38,7 +38,9 @@ node scripts/build-extension.mjs
 `android/` là một app riêng chơi giúp game bắn khối ghép số **đã cài trên điện thoại** (kiểu X2 Blocks). Nó không sửa
 hay đọc dữ liệu game; nó làm như người chơi:
 
-1. **Nhìn**: chụp màn hình bằng MediaProjection (quyền ghi màn hình), đọc từng ô của bàn chơi theo **màu** khối.
+1. **Nhìn**: chụp màn hình bằng MediaProjection (quyền ghi màn hình), đọc **chữ số** trên từng khối bằng ML Kit
+   (nhận dạng chữ ngay trên máy, không cần mạng). Ô trống nhận bằng độ sáng (nền bàn tối, khối sáng). Bản đầu đọc
+   theo màu khối; nhật ký một ván thật cho thấy màu X2 Blocks có nhiều cặp gần trùng nên chỉ đúng khoảng nửa số nước.
 2. **Nghĩ**: bot nhìn trước 2 khối (khối đang chờ và khối kế tiếp), cùng thuật toán với bot của Gấp Đôi.
 3. **Chạm**: dịch vụ trợ năng chạm vào cột đã chọn, chờ bàn đứng yên rồi lặp lại.
 
@@ -48,11 +50,7 @@ ghi **toàn bộ màn hình**). Rồi mở game:
 
 - **Chỉnh**: chạm góc trên-trái ô đầu tiên, góc dưới-phải ô cuối cùng, phần màu của khối đang chờ bắn, phần màu
   của khối kế tiếp. Lưới vàng hiện lên phải khớp các ô; sửa số cột/hàng nếu game khác 5×7.
-- **Màu**: bot hỏi số của từng màu nó chưa biết (cả ô trống). Xong, bot vẽ lên từng ô số nó đọc được để bạn kiểm;
-  "Xoá màu, dạy lại" để làm lại từ đầu.
-- **Tự học khối mới** khi đang chơi: gặp đúng một màu lạ ở 1–2 chỗ, bot đoán số của nó bằng cách mô phỏng nước vừa
-  bắn (bắt được cả cú ghép nhảy cóc 64 ×3 → 256), không được thì lấy giá trị kế tiếp của dãy nhân đôi đã học
-  (2…64 → 128). Nhiều màu lạ cùng lúc (bảng Level up, quảng cáo) thì bot đứng chờ, không học.
+- **Kiểm**: bot đọc bàn rồi vẽ lên từng ô số nó đọc được ("trống", "64", "?" nếu không đọc ra) để bạn so với màn hình.
 - **Nút**: khi một bảng che bàn chơi (Level up, mở khối mới), bấm Nút rồi chạm vào nút cần bấm (vd nút Play xanh).
   Nút được nhận bằng "dấu vân tay" 3×3 điểm quanh chỗ chạm (cách nhau 12dp), không phải một điểm màu: nút ✕ trắng
   và nút Play xanh không bị nhầm với nút xanh tốn kim cương. Khi bàn không đọc được mà cả 9 điểm khớp, bot tự bấm
@@ -70,7 +68,8 @@ Build lại (cần JDK 17+ và Android SDK 34):
 cd android && ./gradlew testDebugUnitTest assembleRelease
 ```
 
-APK ra ở `android/app/build/outputs/apk/release/app-release.apk` (ký bằng khoá debug, chỉ để cài tay).
+APK ra ở `android/app/build/outputs/apk/release/app-release.apk` (ký bằng khoá debug, chỉ để cài tay). APK nặng
+khoảng 43MB vì chứa mô hình nhận dạng chữ của ML Kit cho cả 4 loại chip (điện thoại ARM và giả lập x86).
 `EngineTest` kiểm bot Kotlin chọn đúng cột như bot JS ở 3.600 thế bàn (`node android/make_test_cases.mjs` sinh lại bộ test).
 
 Giới hạn: luật ghép trong bot là luật của Gấp Đôi; nếu game thật ghép khác (vị trí khối kết quả, luật mở mốc) bot vẫn

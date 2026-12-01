@@ -15,7 +15,10 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 thu gọn code (ML Kit kéo theo nhiều thư viện); lớp khai báo trong manifest được giữ tự động
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             // Ký bằng khoá debug để cài thẳng (sideload) được; không dùng để lên Play Store.
             signingConfig = signingConfigs.getByName("debug")
         }
@@ -28,5 +31,7 @@ android {
 }
 
 dependencies {
+    // Nhận dạng chữ ngay trên máy (mô hình Latin đóng gói trong APK, không cần mạng hay Google Play Services)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
     testImplementation("junit:junit:4.13.2")
 }

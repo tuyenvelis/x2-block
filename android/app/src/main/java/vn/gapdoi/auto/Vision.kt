@@ -50,11 +50,12 @@ class Reading(
     val current: Long, // 0 = không đọc được
     val next: Long,
     val unknown: List<Unknown>,
+    val popup: Boolean = false, // có chữ (LEVEL UP, 2X…) trong vùng bàn chơi: đang có bảng che
 ) {
     /** Đọc đủ, không có ô lạ và không có lỗ hổng giữa cột (lỗ hổng = đang chụp giữa hoạt ảnh). */
     val ready: Boolean
         get() {
-            if (unknown.isNotEmpty() || current <= 0) return false
+            if (popup || unknown.isNotEmpty() || current <= 0) return false
             for (col in grid) {
                 var empty = false
                 for (v in col) {
