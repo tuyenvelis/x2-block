@@ -1,0 +1,455 @@
+package vn.gapdoi.auto
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.text.InputType
+import android.util.DisplayMetrics
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+
+/**
+ * Dịch vụ chạy nền: chụp màn hình (MediaProjection), hiện lớp phủ điều khiển, và vòng lặp tự chơi:
+ * chụp → đọc bàn bằng màu → bot chọn cột → chạm qua TapService → chờ bàn đứng yên → lặp.
+ */
+class OverlayService : Service() {
+    private lateinit var wm: WindowManager
+    private lateinit var store: Store
+    private val main = Handler(Looper.getMainLooper())
+
+    private var projection: MediaProjection? = null
+    private var reader: ImageReader? = null
+    private var vdisplay: VirtualDisplay? = null
+    private var screenW = 0
+    private var screenH = 0
+    @Volatile private var lastFrame: Bitmap? = null
+
+    private var panel: LinearLayout? = null
+    private lateinit var status: TextView
+    private lateinit var playBtn: Button
+    private lateinit var speedBtn: Button
+    private var calibView: View? = null
+    private var dialog: View? = null
+
+    @Volatile private var playing = false
+    private var worker: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        if (projection != null) return START_NOT_STICKY
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        store = Store(this)
+        startInForeground()
+        val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
+        @Suppress("DEPRECATION")
+        val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java) else intent?.getParcelableExtra(EXTRA_DATA)
+        if (data == null) { stopSelf(); return START_NOT_STICKY }
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projection = mpm.getMediaProjection(code, data).also {
+            it.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() { main.post { stopSelf() } }
+            }, main)
+        }
+        startCapture()
+        showPanel()
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        playing = false
+        listOfNotNull(panel, calibView, dialog).forEach { runCatching { wm.removeView(it) } }
+        vdisplay?.release()
+        reader?.close()
+        projection?.stop()
+        projection = null
+        super.onDestroy()
+    }
+
+    // ---------- foreground + chụp màn hình ----------
+
+    private fun startInForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("auto", "Lớp phủ tự chơi", NotificationManager.IMPORTANCE_LOW))
+        val stop = PendingIntent.getService(this, 0, Intent(this, OverlayService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(this, "auto")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("Auto Bắn Khối đang chạy")
+            .setContentText("Lớp phủ đang hiện. Chạm để tắt.")
+            .setContentIntent(stop)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) else startForeground(1, n)
+    }
+
+    private fun startCapture() {
+        val dm = DisplayMetrics()
+        if (Build.VERSION.SDK_INT >= 30) {
+            val b = wm.currentWindowMetrics.bounds
+            screenW = b.width(); screenH = b.height()
+        } else {
+            @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(dm)
+            screenW = dm.widthPixels; screenH = dm.heightPixels
+        }
+        val dpi = resources.displayMetrics.densityDpi
+        reader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
+        vdisplay = projection!!.createVirtualDisplay("auto-ban-khoi", screenW, screenH, dpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, null)
+    }
+
+    /** Ảnh màn hình mới nhất (hoặc ảnh trước nếu màn hình chưa đổi). */
+    @Synchronized
+    private fun grab(): Bitmap? {
+        val img = reader?.acquireLatestImage()
+        if (img != null) {
+            try {
+                val plane = img.planes[0]
+                val pixelStride = plane.pixelStride
+                val rowPadding = plane.rowStride - pixelStride * img.width
+                val bmp = Bitmap.createBitmap(img.width + rowPadding / pixelStride, img.height, Bitmap.Config.ARGB_8888)
+                bmp.copyPixelsFromBuffer(plane.buffer)
+                lastFrame = if (rowPadding == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, img.width, img.height)
+            } finally { img.close() }
+        }
+        return lastFrame
+    }
+
+    private fun grabFresh(): Bitmap? {
+        repeat(20) { grab()?.let { return it }; Thread.sleep(50) }
+        return null
+    }
+
+    // ---------- lớp phủ điều khiển ----------
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun overlayParams(w: Int, h: Int, focusable: Boolean = false) = WindowManager.LayoutParams(
+        w, h,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        (if (focusable) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    private fun button(text: String, onClick: () -> Unit) = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        minWidth = 0; minimumWidth = 0
+        setPadding(dp(10), 0, dp(10), 0)
+        setOnClickListener { onClick() }
+    }
+
+    @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+    private fun showPanel() {
+        val bg = GradientDrawable().apply { setColor(Color.argb(235, 33, 24, 44)); cornerRadius = dp(14).toFloat() }
+        val handle = TextView(this).apply {
+            text = "⠿"; setTextColor(Color.WHITE); textSize = 22f; setPadding(dp(8), 0, dp(8), 0)
+        }
+        playBtn = button("▶") { if (playing) stopPlaying() else startPlaying() }
+        speedBtn = button(speedLabel()) { cycleSpeed() }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(handle)
+            addView(playBtn)
+            addView(button("Chỉnh") { startCalibration() })
+            addView(button("Màu") { learn() })
+            addView(speedBtn)
+            addView(button("✕") { stopSelf() })
+        }
+        status = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 13f; setPadding(dp(10), 0, dp(10), dp(6))
+            text = if (store.calib == null) "Mở game rồi bấm Chỉnh để hiệu chỉnh bàn chơi" else "Sẵn sàng. Bấm ▶ khi game đang ở bàn chơi"
+        }
+        val p = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = bg
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            addView(row); addView(status)
+        }
+        val params = overlayParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { x = dp(8); y = dp(80) }
+        var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
+        handle.setOnTouchListener { _, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = params.x; startY = params.y }
+                MotionEvent.ACTION_MOVE -> {
+                    params.x = startX + (e.rawX - downX).toInt(); params.y = startY + (e.rawY - downY).toInt()
+                    wm.updateViewLayout(p, params)
+                }
+            }
+            true
+        }
+        wm.addView(p, params)
+        panel = p
+    }
+
+    private fun setStatus(s: String) = main.post { status.text = s }
+
+    private fun speedLabel() = when (store.tapDelayMs) { 1100L -> "Chậm"; 450L -> "Nhanh"; else -> "Vừa" }
+    private fun cycleSpeed() {
+        store.tapDelayMs = when (store.tapDelayMs) { 1100L -> 700L; 700L -> 450L; else -> 1100L }
+        speedBtn.text = speedLabel()
+    }
+
+    // ---------- tự chơi ----------
+
+    private fun startPlaying() {
+        val cal = store.calib ?: return run { setStatus("Chưa hiệu chỉnh: bấm Chỉnh trước") }
+        if (TapService.instance == null) { setStatus("Chưa bật dịch vụ trợ năng (mở app Auto Bắn Khối để bật)"); return }
+        if (store.palette.entries.isEmpty()) { setStatus("Chưa có bảng màu: bấm Màu để dạy"); return }
+        playing = true
+        playBtn.text = "■"
+        worker = Thread { playLoop(cal) }.apply { isDaemon = true; start() }
+    }
+
+    private fun stopPlaying(msg: String? = null) {
+        playing = false
+        main.post { playBtn.text = "▶"; if (msg != null) status.text = msg }
+    }
+
+    private fun playLoop(cal: Calib) {
+        val pal = store.palette
+        var moves = 0
+        var lastKey: String? = null
+        var waits = 0
+        while (playing) {
+            val bmp = grabFresh() ?: run { Thread.sleep(200); null } ?: continue
+            val rd = Vision.read(bmp, cal, pal)
+            if (rd.unknown.isNotEmpty() && waits > 6) {
+                // màu lạ kéo dài (không phải hoạt ảnh): khối mới hoặc ô trống chưa dạy
+                stopPlaying("Gặp ${Vision.cluster(rd.unknown).size} màu lạ: bấm Màu để dạy rồi ▶ lại")
+                return
+            }
+            if (!rd.ready) {
+                waits++
+                if (waits % 10 == 0) setStatus("Đang chờ bàn chơi đứng yên… (${waits / 4}s)")
+                Thread.sleep(250)
+                continue
+            }
+            val key = rd.key()
+            if (key != lastKey) { lastKey = key; Thread.sleep(160); continue } // cần hai lần đọc giống nhau
+            waits = 0
+            val board = Board(cal.cols, cal.rows, Array(cal.cols) { rd.grid[it].copyOf() })
+            val col = Bot.choose(board, rd.current, rd.next.takeIf { it > 0 })
+            if (col < 0) { stopPlaying("Hết nước đi sau $moves nước"); return }
+            val tap = TapService.instance ?: run { stopPlaying("Dịch vụ trợ năng bị tắt"); return }
+            tap.tap(cal.columnX(col), cal.tapY())
+            moves++
+            setStatus("Nước $moves: bắn ${label(rd.current)} vào cột ${col + 1}" + if (rd.next > 0) " · tiếp ${label(rd.next)}" else "")
+            lastKey = null
+            Thread.sleep(store.tapDelayMs)
+        }
+    }
+
+    private fun label(v: Long): String {
+        val units = arrayOf("", "K", "M", "B", "T", "P", "E")
+        val e = exponent(v)
+        val k = if (e < 14) 0 else minOf(e / 10, units.size - 1)
+        return "${v shr (10 * k)}${units[k]}"
+    }
+
+    // ---------- hiệu chỉnh ----------
+
+    @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+    private fun startCalibration() {
+        stopPlaying()
+        panel?.visibility = View.GONE
+        val pts = ArrayList<Pair<Float, Float>>()
+        var cols = store.calib?.cols ?: 5
+        var rows = store.calib?.rows ?: 7
+        var stickTop = store.calib?.stickTop ?: true
+        val steps = arrayOf(
+            "1/4  Chạm vào GÓC TRÊN-TRÁI của ô trên cùng bên trái trong bàn chơi",
+            "2/4  Chạm vào GÓC DƯỚI-PHẢI của ô dưới cùng bên phải",
+            "3/4  Chạm vào PHẦN MÀU (tránh chữ số) của khối đang chờ bắn",
+            "4/4  Chạm vào phần màu của khối KẾ TIẾP (khối nhỏ xem trước)",
+        )
+        val root = FrameLayout(this)
+        val loc = IntArray(2)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val text = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 16f; setBackgroundColor(Color.argb(220, 33, 24, 44)); setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.argb(230, 33, 24, 44)); visibility = View.GONE }
+        val drawing = object : View(this) {
+            override fun onDraw(c: Canvas) {
+                getLocationOnScreen(loc)
+                val ox = loc[0].toFloat(); val oy = loc[1].toFloat()
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = dp(2).toFloat(); paint.color = Color.YELLOW
+                if (pts.size >= 2) {
+                    val (l, t) = pts[0]; val (r, b) = pts[1]
+                    val cw = (r - l) / cols; val ch = (b - t) / rows
+                    for (i in 0..cols) c.drawLine(l + i * cw - ox, t - oy, l + i * cw - ox, b - oy, paint)
+                    for (j in 0..rows) c.drawLine(l - ox, t + j * ch - oy, r - ox, t + j * ch - oy, paint)
+                    // điểm lấy mẫu màu trong mỗi ô
+                    paint.style = Paint.Style.FILL; paint.color = Color.CYAN
+                    for (i in 0 until cols) for (j in 0 until rows) for (f in arrayOf(0.22f to 0.22f, 0.78f to 0.22f, 0.22f to 0.78f, 0.78f to 0.78f))
+                        c.drawCircle(l + (i + f.first) * cw - ox, t + (j + f.second) * ch - oy, dp(2).toFloat(), paint)
+                }
+                paint.style = Paint.Style.STROKE; paint.color = Color.MAGENTA; paint.strokeWidth = dp(3).toFloat()
+                pts.forEachIndexed { i, (x, y) -> c.drawCircle(x - ox, y - oy, dp(if (i < 2) 6 else 10).toFloat(), paint) }
+            }
+        }
+        fun refresh() {
+            text.text = if (pts.size < 4) steps[pts.size] else
+                "Lưới vàng phải khớp từng ô khối, chấm xanh nằm trên phần màu của khối. Chỉnh số cột/hàng nếu cần rồi bấm Lưu."
+            controls.visibility = if (pts.size >= 4) View.VISIBLE else View.GONE
+            drawing.invalidate()
+        }
+        drawing.setOnTouchListener { _, e ->
+            if (e.action == MotionEvent.ACTION_UP && pts.size < 4) { pts.add(e.rawX to e.rawY); refresh() }
+            true
+        }
+        val info = TextView(this).apply { setTextColor(Color.WHITE); textSize = 14f; setPadding(dp(12), dp(6), dp(12), 0) }
+        fun updateInfo() { info.text = "Cột: $cols   Hàng: $rows   Khối dính: ${if (stickTop) "trần (bắn từ dưới lên)" else "đáy"}"; drawing.invalidate() }
+        updateInfo()
+        val r1 = LinearLayout(this).apply {
+            addView(button("Cột −") { if (cols > 3) cols--; updateInfo() })
+            addView(button("Cột +") { if (cols < 9) cols++; updateInfo() })
+            addView(button("Hàng −") { if (rows > 4) rows--; updateInfo() })
+            addView(button("Hàng +") { if (rows < 12) rows++; updateInfo() })
+        }
+        val r2 = LinearLayout(this).apply {
+            addView(button("Đổi chiều dính") { stickTop = !stickTop; updateInfo() })
+            addView(button("Làm lại") { pts.clear(); refresh() })
+            addView(button("Huỷ") { closeCalibration() })
+            addView(button("Lưu") {
+                val (l, t) = pts[0]; val (r, b) = pts[1]
+                store.calib = Calib(minOf(l, r), minOf(t, b), maxOf(l, r), maxOf(t, b), cols, rows, pts[2].first, pts[2].second, pts[3].first, pts[3].second, stickTop)
+                closeCalibration()
+                setStatus(if (store.palette.entries.isEmpty()) "Đã lưu. Giờ bấm Màu để dạy màu khối" else "Đã lưu hiệu chỉnh. Bấm ▶ để chơi")
+            })
+        }
+        controls.addView(info); controls.addView(r1); controls.addView(r2)
+        root.addView(drawing, FrameLayout.LayoutParams(-1, -1))
+        root.addView(text, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        refresh()
+        val params = overlayParams(-1, -1).apply { flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS }
+        wm.addView(root, params)
+        calibView = root
+    }
+
+    private fun closeCalibration() {
+        calibView?.let { runCatching { wm.removeView(it) } }
+        calibView = null
+        panel?.visibility = View.VISIBLE
+    }
+
+    // ---------- dạy màu ----------
+
+    private fun learn() {
+        stopPlaying()
+        val cal = store.calib ?: return run { setStatus("Bấm Chỉnh trước") }
+        panel?.visibility = View.INVISIBLE // không để lớp phủ lọt vào ảnh chụp
+        main.postDelayed({
+            Thread {
+                val bmp = grabFresh()
+                main.post {
+                    panel?.visibility = View.VISIBLE
+                    if (bmp == null) { setStatus("Chưa chụp được màn hình"); return@post }
+                    val pal = store.palette
+                    val rd = Vision.read(bmp, cal, pal)
+                    val todo = Vision.cluster(rd.unknown)
+                    if (todo.isEmpty()) {
+                        setStatus(if (rd.ready) "Đọc được hết bàn (${pal.entries.size} màu). Bấm ▶" else "Không có màu lạ, nhưng bàn chưa đọc đủ: thử lại khi bàn đứng yên")
+                    } else askColor(bmp, cal, pal, todo, 0)
+                }
+            }.start()
+        }, 250)
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun askColor(bmp: Bitmap, cal: Calib, pal: Palette, todo: List<Unknown>, i: Int) {
+        dialog?.let { runCatching { wm.removeView(it) } }; dialog = null
+        if (i >= todo.size) {
+            store.palette = pal
+            setStatus("Đã học ${pal.entries.size} màu. Bấm Màu lần nữa để kiểm, hoặc ▶ để chơi")
+            return
+        }
+        val u = todo[i]
+        // cắt vùng quanh điểm lạ, đánh dấu điểm lấy mẫu
+        val half = (maxOf(cal.cellW, cal.cellH) * 0.9f).toInt().coerceAtLeast(dp(30))
+        val x0 = (u.x.toInt() - half).coerceIn(0, bmp.width - 1)
+        val y0 = (u.y.toInt() - half).coerceIn(0, bmp.height - 1)
+        val crop = Bitmap.createBitmap(bmp, x0, y0, minOf(2 * half, bmp.width - x0), minOf(2 * half, bmp.height - y0)).copy(Bitmap.Config.ARGB_8888, true)
+        Canvas(crop).drawCircle(u.x - x0, u.y - y0, dp(6).toFloat(), Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = dp(2).toFloat(); color = Color.MAGENTA })
+
+        val input = EditText(this).apply {
+            hint = "Số trên khối, vd 64 hoặc 2048"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY)
+        }
+        val err = TextView(this).apply { setTextColor(Color.rgb(255, 140, 140)) }
+        fun save(v: Long) { pal.entries.add(Swatch(u.rgb, v)); askColor(bmp, cal, pal, todo, i + 1) }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(10))
+            background = GradientDrawable().apply { setColor(Color.rgb(33, 24, 44)); cornerRadius = dp(16).toFloat() }
+            addView(TextView(context).apply { text = "Màu lạ ${i + 1}/${todo.size}: đây là khối số mấy?"; setTextColor(Color.WHITE); textSize = 17f })
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(ImageView(context).apply { setImageBitmap(crop) }, LinearLayout.LayoutParams(dp(120), dp(120)))
+                addView(View(context).apply { setBackgroundColor(u.rgb) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(12) })
+            })
+            addView(TextView(context).apply { text = "Vòng hồng là chỗ lấy màu. Ô trống của bàn thì bấm \"Ô trống\"."; setTextColor(Color.LTGRAY); textSize = 13f })
+            addView(input); addView(err)
+            addView(LinearLayout(context).apply {
+                addView(button("Lưu") {
+                    val v = input.text.toString().toLongOrNull()
+                    if (v == null || !isPowerOfTwo(v) || v < 2) err.text = "Nhập lũy thừa của 2 (2, 4, 8, …)" else save(v)
+                })
+                addView(button("Ô trống") { save(0) })
+                addView(button("Bỏ qua") { askColor(bmp, cal, pal, todo, i + 1) })
+                addView(button("Xong") { askColor(bmp, cal, pal, todo, todo.size) })
+            })
+        }
+        val params = overlayParams(-1, -2, focusable = true).apply { gravity = Gravity.CENTER; x = 0; y = 0; horizontalMargin = 0.04f }
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+        wm.addView(box, params)
+        dialog = box
+        input.requestFocus()
+    }
+
+    companion object {
+        const val ACTION_STOP = "stop"
+        const val EXTRA_CODE = "code"
+        const val EXTRA_DATA = "data"
+
+        fun start(ctx: Context, code: Int, data: Intent) {
+            val i = Intent(ctx, OverlayService::class.java).putExtra(EXTRA_CODE, code).putExtra(EXTRA_DATA, data)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+    }
+}

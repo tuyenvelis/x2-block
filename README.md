@@ -33,6 +33,37 @@ Sửa game trong `games/x2/ports/web/` rồi build lại:
 node scripts/build-extension.mjs
 ```
 
+## App Android tự chơi game thật (Auto Bắn Khối)
+
+`android/` là một app riêng chơi giúp game bắn khối ghép số **đã cài trên điện thoại** (kiểu X2 Blocks). Nó không sửa
+hay đọc dữ liệu game; nó làm như người chơi:
+
+1. **Nhìn**: chụp màn hình bằng MediaProjection (quyền ghi màn hình), đọc từng ô của bàn chơi theo **màu** khối.
+2. **Nghĩ**: bot nhìn trước 2 khối (khối đang chờ và khối kế tiếp), cùng thuật toán với bot của Gấp Đôi.
+3. **Chạm**: dịch vụ trợ năng chạm vào cột đã chọn, chờ bàn đứng yên rồi lặp lại.
+
+Cài: chép `auto-ban-khoi.apk` vào điện thoại, mở để cài (cho phép "cài ứng dụng không rõ nguồn gốc"). Trong app làm theo
+3 bước: cho phép hiện trên ứng dụng khác, bật dịch vụ trợ năng "Auto Bắn Khối: chạm tự động", bấm Bắt đầu (chọn
+ghi **toàn bộ màn hình**). Rồi mở game:
+
+- **Chỉnh**: chạm góc trên-trái ô đầu tiên, góc dưới-phải ô cuối cùng, phần màu của khối đang chờ bắn, phần màu
+  của khối kế tiếp. Lưới vàng hiện lên phải khớp các ô; sửa số cột/hàng nếu game khác 5×7.
+- **Màu**: bot hỏi số của từng màu nó chưa biết (cả ô trống). Mỗi khi xuất hiện khối mới, bot tự dừng và nhắc dạy thêm.
+- **▶ / ■** chơi / dừng; **Chậm/Vừa/Nhanh** đổi thời gian chờ giữa hai lần bắn.
+
+Build lại (cần JDK 17+ và Android SDK 34):
+
+```bash
+cd android && ./gradlew testDebugUnitTest assembleRelease
+```
+
+APK ra ở `android/app/build/outputs/apk/release/app-release.apk` (ký bằng khoá debug, chỉ để cài tay).
+`EngineTest` kiểm bot Kotlin chọn đúng cột như bot JS ở 3.600 thế bàn (`node android/make_test_cases.mjs` sinh lại bộ test).
+
+Giới hạn: luật ghép trong bot là luật của Gấp Đôi; nếu game thật ghép khác (vị trí khối kết quả, luật mở mốc) bot vẫn
+chơi được nhưng không tối ưu. Phần chụp màn hình/chạm chưa được chạy thử trên máy thật. Dùng bot có thể trái điều
+khoản của game.
+
 ## Bot tự chơi
 
 Trong game bấm **▶ Tự chơi** để xem bot chơi, nút `1×/3×/10×/40×` đổi tốc độ. Bot (`games/x2/ports/web/bot.mjs`) dùng chính

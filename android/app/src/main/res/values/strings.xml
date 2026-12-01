@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Auto Bắn Khối</string>
+    <string name="tap_service_label">Auto Bắn Khối: chạm tự động</string>
+    <string name="tap_service_desc">Cho phép bot chạm vào cột trong game ghép số khi bạn bấm ▶ trên lớp phủ. Dịch vụ không đọc nội dung màn hình hay dữ liệu của bạn; nó chỉ thực hiện thao tác chạm.</string>
+</resources>
