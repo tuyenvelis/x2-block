@@ -48,7 +48,11 @@ ghi **toàn bộ màn hình**). Rồi mở game:
 
 - **Chỉnh**: chạm góc trên-trái ô đầu tiên, góc dưới-phải ô cuối cùng, phần màu của khối đang chờ bắn, phần màu
   của khối kế tiếp. Lưới vàng hiện lên phải khớp các ô; sửa số cột/hàng nếu game khác 5×7.
-- **Màu**: bot hỏi số của từng màu nó chưa biết (cả ô trống). Mỗi khi xuất hiện khối mới, bot tự dừng và nhắc dạy thêm.
+- **Màu**: bot hỏi số của từng màu nó chưa biết (cả ô trống). Xong, bot vẽ lên từng ô số nó đọc được để bạn kiểm;
+  "Xoá màu, dạy lại" để làm lại từ đầu.
+- **Tự học khối mới** khi đang chơi: gặp đúng một màu lạ ở 1–2 chỗ, bot đoán số của nó bằng cách mô phỏng nước vừa
+  bắn (bắt được cả cú ghép nhảy cóc 64 ×3 → 256), không được thì lấy giá trị kế tiếp của dãy nhân đôi đã học
+  (2…64 → 128). Nhiều màu lạ cùng lúc (bảng Level up, quảng cáo) thì bot đứng chờ, không học.
 - **▶ / ■** chơi / dừng; **Chậm/Vừa/Nhanh** đổi thời gian chờ giữa hai lần bắn.
 
 Build lại (cần JDK 17+ và Android SDK 34):

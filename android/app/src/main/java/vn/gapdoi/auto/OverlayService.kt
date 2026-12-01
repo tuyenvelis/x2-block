@@ -59,8 +59,8 @@ class OverlayService : Service() {
 
     private var panel: LinearLayout? = null
     private lateinit var status: TextView
-    private lateinit var playBtn: Button
-    private lateinit var speedBtn: Button
+    private lateinit var playBtn: TextView
+    private lateinit var speedBtn: TextView
     private var calibView: View? = null
     private var dialog: View? = null
     private val checkViews = ArrayList<View>()
@@ -173,32 +173,45 @@ class OverlayService : Service() {
         setOnClickListener { onClick() }
     }
 
+    /** Nút nhỏ cho thanh điều khiển. */
+    private fun chip(text: String, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(Color.rgb(42, 29, 16))
+        gravity = Gravity.CENTER
+        setPadding(dp(9), dp(5), dp(9), dp(5))
+        background = GradientDrawable().apply { setColor(Color.rgb(255, 228, 92)); cornerRadius = dp(8).toFloat() }
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(3) }
+        setOnClickListener { onClick() }
+    }
+
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
     private fun showPanel() {
         val bg = GradientDrawable().apply { setColor(Color.argb(235, 33, 24, 44)); cornerRadius = dp(14).toFloat() }
         val handle = TextView(this).apply {
-            text = "⠿"; setTextColor(Color.WHITE); textSize = 22f; setPadding(dp(8), 0, dp(8), 0)
+            text = "⠿"; setTextColor(Color.WHITE); textSize = 18f; setPadding(dp(4), 0, dp(6), 0)
         }
-        playBtn = button("▶") { if (playing) stopPlaying() else startPlaying() }
-        speedBtn = button(speedLabel()) { cycleSpeed() }
+        playBtn = chip("▶") { if (playing) stopPlaying() else startPlaying() }
+        speedBtn = chip(speedLabel()) { cycleSpeed() }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(handle)
             addView(playBtn)
-            addView(button("Chỉnh") { startCalibration() })
-            addView(button("Màu") { learn() })
+            addView(chip("Chỉnh") { startCalibration() })
+            addView(chip("Màu") { learn() })
             addView(speedBtn)
-            addView(button("✕") { stopSelf() })
+            addView(chip("✕") { stopSelf() })
         }
         status = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 13f; setPadding(dp(10), 0, dp(10), dp(6))
-            text = if (store.calib == null) "Mở game rồi bấm Chỉnh để hiệu chỉnh bàn chơi" else "Sẵn sàng. Bấm ▶ khi game đang ở bàn chơi"
+            setTextColor(Color.WHITE); textSize = 11f; setPadding(dp(6), dp(3), dp(6), dp(2))
+            maxWidth = dp(230); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            text = if (store.calib == null) "Mở game, bấm Chỉnh" else "Sẵn sàng: bấm ▶"
         }
         val p = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = bg
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            setPadding(dp(3), dp(3), dp(3), dp(3))
             addView(row); addView(status)
         }
         val params = overlayParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { x = dp(8); y = dp(80) }
@@ -231,7 +244,7 @@ class OverlayService : Service() {
         val cal = store.calib ?: return run { setStatus("Chưa hiệu chỉnh: bấm Chỉnh trước") }
         if (TapService.instance == null) { setStatus("Chưa bật dịch vụ trợ năng (mở app Auto Bắn Khối để bật)"); return }
         if (store.palette.entries.isEmpty()) { setStatus("Chưa có bảng màu: bấm Màu để dạy"); return }
-        if (panelCovers(cal)) { setStatus("Lớp phủ đang che bàn chơi: nắm ⠿ kéo xuống dưới rồi ▶ lại"); return }
+        if (panelCovers(cal)) { setStatus("Lớp phủ che bàn chơi: kéo ⠿ ra chỗ khác"); return }
         closeCheck()
         playing = true
         playBtn.text = "■"
@@ -248,12 +261,24 @@ class OverlayService : Service() {
         var moves = 0
         var lastKey: String? = null
         var waits = 0
+        var before: Board? = null // bàn trước nước vừa bắn, để đoán số khi gặp màu mới
+        var shotValue = 0L
+        var shotCol = -1
         while (playing) {
             val bmp = grabFresh() ?: run { Thread.sleep(200); null } ?: continue
             val rd = Vision.read(bmp, cal, pal)
             if (rd.unknown.isNotEmpty() && waits > 6) {
-                // màu lạ kéo dài (không phải hoạt ảnh): khối mới hoặc ô trống chưa dạy
-                stopPlaying("Gặp ${Vision.cluster(rd.unknown).size} màu lạ: bấm Màu để dạy rồi ▶ lại")
+                // màu lạ kéo dài (không phải hoạt ảnh): thử tự đoán nếu nó giống một khối mới
+                val learned = tryAutoLearn(rd, cal, pal, before?.copy()?.also { it.drop(shotCol, shotValue) })
+                if (learned != null) {
+                    store.palette = pal
+                    setStatus("Tự học: màu mới = ${label(learned)}")
+                    waits = 0
+                    lastKey = null
+                    continue
+                }
+                // không đoán được: khối mới hoặc ô trống chưa dạy
+                stopPlaying("${Vision.cluster(rd.unknown).size} màu lạ: bấm Màu để dạy")
                 main.post { showCheck(rd, cal, "Bot dừng vì gặp màu chưa học (dấu ?). Bấm Màu để dạy:") }
                 return
             }
@@ -274,12 +299,40 @@ class OverlayService : Service() {
                 return
             }
             val tap = TapService.instance ?: run { stopPlaying("Dịch vụ trợ năng bị tắt"); return }
+            before = board.copy(); shotValue = rd.current; shotCol = col
             tap.tap(cal.columnX(col), cal.tapY())
             moves++
             setStatus("Nước $moves: bắn ${label(rd.current)} vào cột ${col + 1}" + if (rd.next > 0) " · tiếp ${label(rd.next)}" else "")
             lastKey = null
             Thread.sleep(store.tapDelayMs)
         }
+    }
+
+    /**
+     * Tự học một màu mới khi chỉ có một màu lạ, nằm ở tối đa 2 chỗ (ô bàn / ô chờ bắn / ô kế tiếp). Nhiều màu lạ trải
+     * rộng (bảng Level up, quảng cáo) thì không học. Thêm màu vào pal và trả giá trị đã học, hoặc null.
+     */
+    private fun tryAutoLearn(rd: Reading, cal: Calib, pal: Palette, predicted: Board?): Long? {
+        val clusters = Vision.cluster(rd.unknown)
+        val main = clusters.first()
+        // mẫu lạ lẻ tẻ (dính chữ số) được bỏ qua nếu nhóm chính áp đảo
+        if (clusters.drop(1).sumOf { it.second } * 2 > main.second) return null
+        val spots = rd.unknown.filter { Palette.dist(it.rgb, main.first.rgb) < Palette.MATCH_DIST }.map {
+            if (it.x in cal.left..cal.right && it.y in cal.top..cal.bottom)
+                "${cal.columnAt(it.x)},${((it.y - cal.top) / cal.cellH).toInt()}" else "slot:${it.y.toInt() / 8}"
+        }.toSet()
+        if (spots.size > 2) return null
+        // khối thật nằm liền dưới chồng khối của cột: mọi ô phía trần phía trên nó phải có khối
+        for (sp in spots) {
+            if (sp.startsWith("slot")) continue
+            val (c, r) = sp.split(",").map { it.toInt() }
+            val re = if (cal.stickTop) r else cal.rows - 1 - r
+            if ((0 until re).any { rd.grid[c][it] <= 0 }) return null
+        }
+        val known = pal.entries.map { it.value }.filter { it > 0 }.toSet()
+        val v = AutoLearn.guess(known, predicted) ?: return null
+        pal.entries.add(Swatch(main.first.rgb, v))
+        return v
     }
 
     private fun label(v: Long): String {
