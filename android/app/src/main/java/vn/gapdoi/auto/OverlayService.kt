@@ -236,9 +236,9 @@ class OverlayService : Service() {
 
     private fun setStatus(s: String) = main.post { status.text = s }
 
-    private fun speedLabel() = when (store.tapDelayMs) { 1100L -> "Chậm"; 450L -> "Nhanh"; else -> "Vừa" }
+    private fun speedLabel() = when (store.tapDelayMs) { 1100L -> "Chậm"; 300L, 450L -> "Nhanh"; else -> "Vừa" }
     private fun cycleSpeed() {
-        store.tapDelayMs = when (store.tapDelayMs) { 1100L -> 700L; 700L -> 450L; else -> 1100L }
+        store.tapDelayMs = when (store.tapDelayMs) { 1100L -> 700L; 700L -> 300L; else -> 1100L }
         speedBtn.text = speedLabel()
     }
 
@@ -281,9 +281,23 @@ class OverlayService : Service() {
         var predicted: Board? = null // bàn bot dự đoán sau nước vừa bắn (so với bàn thật ở nước sau)
         val spawned = ArrayDeque<Long>() // các khối game vừa ra gần đây, để ước lượng khối thứ ba
         var buttonTaps = 0 // số lần bấm nút liên tiếp mà bàn chưa đọc lại được
+        var lastFrame: List<IntArray>? = null
+        var shotFrame: List<IntArray>? = null // màn lúc vừa chạm: phải thấy màn đổi rồi mới đọc bàn tiếp
+        var shotAt = 0L
+        var readStart = 0L
         while (playing) {
             val bmp = grabFresh() ?: run { Thread.sleep(200); null } ?: continue
+            if (shotFrame != null) {
+                val f = ocr.frameKey(bmp, cal)
+                if (ocr.sameFrame(shotFrame, f) && System.currentTimeMillis() - shotAt < 2500) { Thread.sleep(60); continue }
+                shotFrame = null // game đã phản ứng (hoặc quá 2,5 s): đọc bàn như thường
+            }
+            if (readStart == 0L) readStart = System.currentTimeMillis()
+            // màn còn đang chuyển động (hoạt ảnh bắn/ghép): chờ, không tốn OCR. So chữ ký màu, gần như tức thì.
+            val frame = ocr.frameKey(bmp, cal)
+            if (!ocr.sameFrame(lastFrame, frame)) { lastFrame = frame; Thread.sleep(110); continue }
             val rd = ocr.read(bmp, cal)
+            val ocrCalls = ocr.lastOcrCalls
             if (rd.unknown.isNotEmpty() && waits > 6) {
                 // ô không đọc được kéo dài, hoặc có bảng che (LEVEL UP, 2X…): thử bấm nút đã dạy
                 if (pressButton(bmp)) {
@@ -309,8 +323,6 @@ class OverlayService : Service() {
                 Thread.sleep(250)
                 continue
             }
-            val key = rd.key()
-            if (key != lastKey) { lastKey = key; Thread.sleep(160); continue } // cần hai lần đọc giống nhau
             waits = 0
             buttonTaps = 0
             predicted?.let { log.check(moves, it, rd) }
@@ -331,10 +343,12 @@ class OverlayService : Service() {
             before = board.copy(); shotValue = rd.current; shotCol = col
             predicted = board.copy().also { it.drop(col, rd.current) }
             moves++
-            log.move(moves, rd, col, predicted, depth, spawn)
+            log.move(moves, rd, col, predicted, depth, spawn, "\"ocr\":$ocrCalls,\"ms\":${System.currentTimeMillis() - readStart}")
+            shotFrame = frame; shotAt = System.currentTimeMillis(); readStart = 0L
             tap.tap(cal.columnX(col), cal.tapY())
             setStatus("Nước $moves: bắn ${label(rd.current)} vào cột ${col + 1}" + if (rd.next > 0) " · tiếp ${label(rd.next)}" else "")
             lastKey = null
+            lastFrame = null
             Thread.sleep(store.tapDelayMs)
         }
     }

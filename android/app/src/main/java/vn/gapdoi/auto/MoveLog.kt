@@ -25,8 +25,9 @@ class MoveLog {
         lines.add("""{"t":"start","time":"${stamp(started)}","cols":${cal.cols},"rows":${cal.rows},"stickTop":${cal.stickTop},"palette":[${palette.entries.joinToString(",") { "[${it.rgb},${it.value}]" }}]}""")
     }
 
-    fun move(n: Int, rd: Reading, col: Int, predicted: Board, depth: Int, spawn: Map<Long, Double>) {
-        lines.add("""{"t":"move","n":$n,"grid":${grid(rd.grid)},"current":${rd.current},"next":${rd.next},"col":$col,"depth":$depth,"spawn":{${spawn.entries.joinToString(",") { "\"${it.key}\":${"%.3f".format(Locale.US, it.value)}" }}},"predicted":${grid(predicted.cells)}}""")
+    /** extra: các trường JSON thêm (vd thời gian đọc bàn), đã định dạng sẵn, không có dấu phẩy đầu. */
+    fun move(n: Int, rd: Reading, col: Int, predicted: Board, depth: Int, spawn: Map<Long, Double>, extra: String = "") {
+        lines.add("""{"t":"move","n":$n,${if (extra.isNotEmpty()) "$extra," else ""}"grid":${grid(rd.grid)},"current":${rd.current},"next":${rd.next},"col":$col,"depth":$depth,"spawn":{${spawn.entries.joinToString(",") { "\"${it.key}\":${"%.3f".format(Locale.US, it.value)}" }}},"predicted":${grid(predicted.cells)}}""")
     }
 
     /** So bàn dự đoán với bàn đọc thật sau nước đó. */
