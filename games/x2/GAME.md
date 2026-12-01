@@ -56,6 +56,9 @@ Một bước là một input: `drop(c)` hoặc `restart`.
   thì kết quả vẫn trồi lên chỗ đó, giống cảm giác "bay lên nhập vào" của bản gốc.
 - Cột đầy vẫn bắn được nếu khối cuối bằng khối đang cầm; đây là cách duy nhất cứu một cột đầy.
 
+- `score` là số JavaScript thường: trên 2^53 (≈ 9 triệu tỷ điểm) các bit thấp bị làm tròn. Người chơi không chạm tới;
+  bot nhìn trước 3 nước thì có (xem README). Giá trị khối là lũy thừa của 2 nên vẫn chính xác tới 2^1023.
+
 ## Not modelled, and why that is safe
 
 Quảng cáo, vật phẩm hỗ trợ (búa, đổi khối), tiền xu, nhiệm vụ, âm thanh: không thay đổi luật lưới ở trên.

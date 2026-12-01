@@ -122,4 +122,8 @@ test("labels shorten big numbers", () => {
   assert.equal(label(512), "512");
   assert.equal(label(16384), "16K");
   assert.equal(label(2097152), "2M");
+  assert.equal(label(8192), "8192");
+  assert.equal(label(524288), "512K");
+  assert.equal(label(2 ** 30), "1B");
+  assert.equal(label(2 ** 51), "2P");
 });

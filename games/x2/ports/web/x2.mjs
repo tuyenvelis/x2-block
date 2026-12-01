@@ -167,4 +167,10 @@ export class MergeGame {
   }
 }
 
-export const label = (v) => (v >= 1e6 ? v / 1048576 + "M" : v >= 1e4 ? v / 1024 + "K" : String(v));
+// 8192, 16K ... 512K, 1M ... 512M, 1B, 1T, 1P ...: at most three digits plus a unit (steps of 1024).
+const UNITS = ["", "K", "M", "B", "T", "P", "E", "Z", "Y"];
+export const label = (v) => {
+  const e = Math.round(Math.log2(v));
+  const k = e < 14 ? 0 : Math.min(Math.floor(e / 10), UNITS.length - 1);
+  return 2 ** (e - 10 * k) + UNITS[k];
+};

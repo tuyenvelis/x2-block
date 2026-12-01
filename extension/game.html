@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Gấp Đôi</title>
+<meta name="description" content="Bắn khối số lên lưới, ghép các khối bằng nhau để nhân đôi.">
+<link rel="stylesheet" href="fonts.css">
+<style>
+/* VOICE occasion: a bright, chunky arcade toy
+   IDEA a little candy-coloured shooting cabinet: tiles fire up a lane and stick to the ceiling
+   PICTURE the 5x7 board itself, full height, with the launcher row under it
+   COLOUR deep plum housing, cream ink, one candy hue per value, lemon accent for aim
+   TYPE Baloo 2 for everything (rounded numerals)
+   LAYOUT one screen: score bar, board, launcher + next; same order on phone and laptop */
+:root{color-scheme:dark;--bg:#21182c;--case:#2d2140;--lane:#372a4d;--lane2:#3e3056;--ink:#fbf3e4;--muted:#b9a9cf;--aim:#ffe45c;--cols:5;--rows:7}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:600 16px/1.3 "Baloo 2",ui-rounded,system-ui,sans-serif;overflow:hidden;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-top:max(10px,env(safe-area-inset-top,0px));padding-bottom:max(10px,env(safe-area-inset-bottom,0px));
+  display:flex;justify-content:center;-webkit-tap-highlight-color:transparent;user-select:none}
+main{--s:min(calc((100vw - 32px - 24px)/var(--cols)),calc((100svh - 236px)/(var(--rows) + 1.25)),76px);width:max(calc(var(--s)*var(--cols) + 24px),min(100vw - 32px,360px));display:flex;flex-direction:column;gap:10px}
+header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center}
+.scores{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+h1{margin:0;font-size:clamp(24px,7vw,32px);white-space:nowrap;line-height:1;letter-spacing:-.02em;font-weight:800;flex:1}
+h1 span{color:var(--aim)}
+.box{background:var(--case);border-radius:12px;padding:4px 12px;display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.box small{color:var(--muted);font-size:13px;line-height:1.1;white-space:nowrap}
+.box b{font-size:clamp(16px,4.6vw,20px);line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cab{position:relative;display:flex;justify-content:center;background:var(--case);border-radius:20px;padding:12px;box-shadow:inset 0 -6px 0 rgba(0,0,0,.25)}
+#board{position:relative;width:calc(var(--s)*var(--cols));height:calc(var(--s)*(var(--rows) + 1.25));touch-action:none;cursor:pointer}
+.lane{position:absolute;top:0;width:var(--s);height:calc(var(--s)*var(--rows));background:var(--lane)}
+.lane:nth-child(even){background:var(--lane2)}
+.lane:first-child{border-radius:10px 0 0 10px}.lane:nth-child(5){border-radius:0 10px 10px 0}
+.lane.aim{background:color-mix(in srgb,var(--aim) 18%,var(--lane))}
+.lane.aim::after{content:"";position:absolute;left:50%;bottom:4px;width:4px;height:calc(100% - 8px);transform:translateX(-50%);border-radius:2px;
+  background:repeating-linear-gradient(to top,var(--aim) 0 8px,transparent 8px 16px);opacity:.45}
+.lane.full::after{opacity:0}
+#rail{position:absolute;left:0;right:0;top:calc(var(--s)*var(--rows) + var(--s)*.12);height:calc(var(--s)*1.1);border-radius:12px;background:rgba(0,0,0,.22)}
+.t{position:absolute;left:0;top:0;width:var(--s);height:var(--s);padding:3px;transition:transform .12s cubic-bezier(.3,.7,.4,1),opacity .15s;z-index:2}
+.t i{display:grid;place-items:center;height:100%;border-radius:12px;font-style:normal;font-weight:800;color:#fff;
+  font-size:calc(var(--s)*.4);background:var(--c);box-shadow:inset 0 calc(var(--s)*-.07) 0 rgba(0,0,0,.22),inset 0 calc(var(--s)*.05) 0 rgba(255,255,255,.28);
+  text-shadow:0 2px 0 rgba(0,0,0,.18);letter-spacing:-.03em}
+.t.l3 i{font-size:calc(var(--s)*.33)}.t.l4 i{font-size:calc(var(--s)*.27)}
+.t.pop i{animation:pop .22s ease-out}
+.t.gone{opacity:0}
+.t.shot{transition-duration:.14s}
+@keyframes pop{0%{transform:scale(1)}45%{transform:scale(1.18)}100%{transform:scale(1)}}
+.nextbox{align-items:center;padding:4px 8px 4px 12px}
+.nextbox .t{position:relative;transform:none!important;width:30px;height:24px;padding:0;transition:none}
+.nextbox .t i{font-size:15px;border-radius:7px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.22)}
+#board:focus{outline:none}
+.float{position:absolute;z-index:3;pointer-events:none;font-weight:800;color:#fff;font-size:20px;white-space:nowrap;animation:up .8s ease-out forwards;paint-order:stroke;-webkit-text-stroke:5px #21182c}
+@keyframes up{from{opacity:1;transform:translate(-50%,0)}to{opacity:0;transform:translate(-50%,-48px)}}
+#over{position:absolute;inset:0;border-radius:20px;background:rgba(33,24,44,.88);display:grid;place-content:center;text-align:center;gap:8px;z-index:5}
+#over h2{margin:0;font-size:40px;line-height:1}
+#over p{margin:0;color:var(--muted)}
+button{font:inherit;font-weight:800;border:0;border-radius:12px;padding:10px 18px;min-height:44px;cursor:pointer;background:var(--aim);color:#2a1d10;box-shadow:inset 0 -4px 0 rgba(0,0,0,.18)}
+button:active{transform:translateY(2px);box-shadow:inset 0 -2px 0 rgba(0,0,0,.18)}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+button.ghost{background:var(--case);color:var(--ink)}
+.btns{display:flex;gap:6px;flex:none}
+.btns button{padding:8px 12px}
+#hint{font-variant-numeric:tabular-nums}
+footer{display:flex;gap:10px;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px}
+@media (prefers-reduced-motion:reduce){.t{transition:none}.t.pop i,.float{animation:none}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Gấp Đôi <span>×2</span></h1>
+    <div class="box nextbox"><small>Tiếp</small><div class="t" id="nextTile"><i></i></div></div>
+    <div class="scores"><div class="box" aria-live="polite"><small>Điểm</small><b id="score">0</b></div>
+    <div class="box"><small>Kỷ lục</small><b id="best">0</b></div></div>
+  </header>
+  <div id="cab">
+    <div id="board" role="application" aria-label="Lưới 5 cột. Chọn cột để bắn khối." tabindex="0">
+      <div class="lane"></div><div class="lane"></div><div class="lane"></div><div class="lane"></div><div class="lane"></div>
+      <div id="rail"></div>
+    </div>
+    <div id="over" hidden><h2>Hết chỗ!</h2><p id="overMsg"></p><div><button id="again">Chơi lại</button></div></div>
+  </div>
+  <footer><span id="hint">Chạm cột để bắn · ←/→ + Space · phím 1–5</span><div class="btns"><button id="auto">▶ Tự chơi</button><button class="ghost" id="speed" title="Tốc độ bot">1×</button><button class="ghost" id="restart">Ván mới</button></div></footer>
+</main>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

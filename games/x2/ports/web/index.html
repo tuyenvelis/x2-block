@@ -23,14 +23,15 @@ body{margin:0;background:var(--bg);color:var(--ink);font:600 16px/1.3 "Baloo 2",
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
   padding-top:max(10px,env(safe-area-inset-top,0px));padding-bottom:max(10px,env(safe-area-inset-bottom,0px));
   display:flex;justify-content:center;-webkit-tap-highlight-color:transparent;user-select:none}
-main{--s:min(calc((100vw - 32px - 24px)/var(--cols)),calc((100svh - 200px)/(var(--rows) + 1.25)),76px);width:calc(var(--s)*var(--cols) + 24px);display:flex;flex-direction:column;gap:10px}
-header{display:flex;align-items:center;gap:10px}
+main{--s:min(calc((100vw - 32px - 24px)/var(--cols)),calc((100svh - 236px)/(var(--rows) + 1.25)),76px);width:max(calc(var(--s)*var(--cols) + 24px),min(100vw - 32px,360px));display:flex;flex-direction:column;gap:10px}
+header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center}
+.scores{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
 h1{margin:0;font-size:clamp(24px,7vw,32px);white-space:nowrap;line-height:1;letter-spacing:-.02em;font-weight:800;flex:1}
 h1 span{color:var(--aim)}
-.box{background:var(--case);border-radius:12px;padding:4px 12px;text-align:right;min-width:72px}
-.box small{display:block;color:var(--muted);font-size:13px;line-height:1.1}
-.box b{font-size:22px;line-height:1.1;font-variant-numeric:tabular-nums}
-#cab{position:relative;background:var(--case);border-radius:20px;padding:12px;box-shadow:inset 0 -6px 0 rgba(0,0,0,.25)}
+.box{background:var(--case);border-radius:12px;padding:4px 12px;display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.box small{color:var(--muted);font-size:13px;line-height:1.1;white-space:nowrap}
+.box b{font-size:clamp(16px,4.6vw,20px);line-height:1.2;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cab{position:relative;display:flex;justify-content:center;background:var(--case);border-radius:20px;padding:12px;box-shadow:inset 0 -6px 0 rgba(0,0,0,.25)}
 #board{position:relative;width:calc(var(--s)*var(--cols));height:calc(var(--s)*(var(--rows) + 1.25));touch-action:none;cursor:pointer}
 .lane{position:absolute;top:0;width:var(--s);height:calc(var(--s)*var(--rows));background:var(--lane)}
 .lane:nth-child(even){background:var(--lane2)}
@@ -49,7 +50,7 @@ h1 span{color:var(--aim)}
 .t.gone{opacity:0}
 .t.shot{transition-duration:.14s}
 @keyframes pop{0%{transform:scale(1)}45%{transform:scale(1.18)}100%{transform:scale(1)}}
-.nextbox{min-width:0;display:flex;flex-direction:column;align-items:center;padding:4px 8px}
+.nextbox{align-items:center;padding:4px 8px 4px 12px}
 .nextbox .t{position:relative;transform:none!important;width:30px;height:24px;padding:0;transition:none}
 .nextbox .t i{font-size:15px;border-radius:7px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.22)}
 #board:focus{outline:none}
@@ -62,6 +63,9 @@ button{font:inherit;font-weight:800;border:0;border-radius:12px;padding:10px 18p
 button:active{transform:translateY(2px);box-shadow:inset 0 -2px 0 rgba(0,0,0,.18)}
 button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 button.ghost{background:var(--case);color:var(--ink)}
+.btns{display:flex;gap:6px;flex:none}
+.btns button{padding:8px 12px}
+#hint{font-variant-numeric:tabular-nums}
 footer{display:flex;gap:10px;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px}
 @media (prefers-reduced-motion:reduce){.t{transition:none}.t.pop i,.float{animation:none}}
 </style>
@@ -71,8 +75,8 @@ footer{display:flex;gap:10px;align-items:center;justify-content:space-between;co
   <header>
     <h1>Gấp Đôi <span>×2</span></h1>
     <div class="box nextbox"><small>Tiếp</small><div class="t" id="nextTile"><i></i></div></div>
-    <div class="box" aria-live="polite"><small>Điểm</small><b id="score">0</b></div>
-    <div class="box"><small>Kỷ lục</small><b id="best">0</b></div>
+    <div class="scores"><div class="box" aria-live="polite"><small>Điểm</small><b id="score">0</b></div>
+    <div class="box"><small>Kỷ lục</small><b id="best">0</b></div></div>
   </header>
   <div id="cab">
     <div id="board" role="application" aria-label="Lưới 5 cột. Chọn cột để bắn khối." tabindex="0">
@@ -81,134 +85,8 @@ footer{display:flex;gap:10px;align-items:center;justify-content:space-between;co
     </div>
     <div id="over" hidden><h2>Hết chỗ!</h2><p id="overMsg"></p><div><button id="again">Chơi lại</button></div></div>
   </div>
-  <footer><span>Chạm cột để bắn · ←/→ + Space · phím 1–5</span><button class="ghost" id="restart">Ván mới</button></footer>
+  <footer><span id="hint">Chạm cột để bắn · ←/→ + Space · phím 1–5</span><div class="btns"><button id="auto">▶ Tự chơi</button><button class="ghost" id="speed" title="Tốc độ bot">1×</button><button class="ghost" id="restart">Ván mới</button></div></footer>
 </main>
-<script type="module">
-import { MergeGame, COLS, ROWS, label } from "./x2.mjs";
-{
-const KEY = "gapdoi-best";
-let stored = 0;
-try { stored = +localStorage.getItem(KEY) || 0; } catch {}
-const game = new MergeGame({ best: stored });
-const $ = (id) => document.getElementById(id);
-const board = $("board"), lanes = [...board.querySelectorAll(".lane")];
-const HUES = ["#ff6b6b","#ff9f43","#f7c531","#7bd389","#2ec4b6","#3a86ff","#8f6bff","#e056fd","#ff4d9d","#00b8a9","#f25f5c","#247ba0","#70c1b3","#b8336a","#ff8c42","#6a4c93"];
-const color = (v) => HUES[(Math.round(Math.log2(v)) - 1) % HUES.length];
-const els = new Map();
-let aim = 2, busy = false, shotEl = null;
-
-lanes.forEach((l, i) => (l.style.left = `calc(var(--s)*${i})`));
-const pos = (el, c, r) => (el.style.transform = `translate(calc(var(--s)*${c}),calc(var(--s)*${r}))`);
-function paint(el, v) {
-  const t = label(v);
-  el.className = "t" + (t.length >= 4 ? " l4" : t.length === 3 ? " l3" : "");
-  el.firstChild.textContent = t; el.style.setProperty("--c", color(v)); el.dataset.v = v;
-}
-function make(v) { const el = document.createElement("div"); el.append(document.createElement("i")); paint(el, v); board.append(el); return el; }
-
-function sync(tiles, popIds = []) {
-  const seen = new Set();
-  for (const t of tiles) {
-    seen.add(t.id);
-    let el = els.get(t.id);
-    if (!el) { el = make(t.v); els.set(t.id, el); }
-    if (+el.dataset.v !== t.v) paint(el, t.v);
-    if (popIds.includes(t.id)) { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); }
-    pos(el, t.c, t.r);
-  }
-  for (const [id, el] of els) if (!seen.has(id)) { el.remove(); els.delete(id); }
-}
-
-const shooterRow = ROWS + 0.17;
-function drawShooter() {
-  if (!shotEl) shotEl = make(game.current);
-  paint(shotEl, game.current);
-  shotEl.classList.add("shot");
-  pos(shotEl, aim, shooterRow);
-  shotEl.hidden = game.over;
-  const n = $("nextTile"); paint(n, game.next);
-  lanes.forEach((l, i) => { l.classList.toggle("aim", i === aim && !game.over); l.classList.toggle("full", !game.canDrop(i)); });
-}
-function hud() {
-  $("score").textContent = game.score.toLocaleString("vi-VN");
-  if (game.best > stored) { stored = game.best; try { localStorage.setItem(KEY, String(stored)); } catch {} }
-  $("best").textContent = game.best.toLocaleString("vi-VN");
-  $("over").hidden = !game.over;
-  if (game.over) $("overMsg").textContent = `${game.score.toLocaleString("vi-VN")} điểm · khối lớn nhất ${label(Math.max(...game.tiles().map((t) => t.v)))}`;
-}
-const wait = (ms) => new Promise((r) => setTimeout(r, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms));
-function floatText(text, c, r) {
-  const f = document.createElement("div"); f.className = "float"; f.textContent = text;
-  f.style.left = `calc(var(--s)*${c + 0.5})`; f.style.top = `calc(var(--s)*${r})`;
-  board.append(f); setTimeout(() => f.remove(), 800);
-}
-
-async function shoot(c) {
-  if (busy || game.over || !game.canDrop(c)) return;
-  busy = true; aim = c;
-  const before = game.score;
-  const steps = game.drop(c);
-  // the launcher tile becomes the placed tile
-  const shot = shotEl; shotEl = null;
-  pos(shot, c, shooterRow);
-  let combo = 0;
-  for (const s of steps) {
-    if (s.type === "place") {
-      const t = s.tiles.find((x) => x.id === s.id);
-      els.set(s.id, shot); shot.classList.remove("shot");
-      await wait(16); pos(shot, t.c, t.r); await wait(140);
-      sync(s.tiles);
-    } else if (s.type === "merge") {
-      combo++;
-      if (shot.isConnected && ![...els.values()].includes(shot)) { pos(shot, c, ROWS - 1); await wait(140); shot.remove(); }
-      const at = new Map(s.tiles.map((t) => [t.id, t]));
-      for (const m of s.merges) {
-        const tgt = at.get(m.into);
-        for (const id of m.from) { const el = els.get(id); if (el) { el.style.zIndex = 1; pos(el, tgt.c, tgt.r); } }
-      }
-      await wait(130);
-      sync(s.tiles, s.merges.map((m) => m.into));
-      for (const m of s.merges) { const t = at.get(m.into); floatText("+" + label(m.v), t.c, t.r); }
-      await wait(110);
-    } else if (s.type === "fall") {
-      sync(s.tiles); await wait(130);
-    } else if (s.type === "clear") {
-      for (const id of s.gone) els.get(id)?.classList.add("gone");
-      floatText("Dọn khối nhỏ!", 2, 3);
-      await wait(260); sync(s.tiles);
-    }
-  }
-  if (combo >= 2) floatText(`Combo ×${combo}`, 2, 2);
-  drawShooter(); hud(); save();
-  busy = false;
-}
-
-function save() { try { sessionStorage.setItem("gapdoi-game", JSON.stringify(game.save())); } catch {} }
-function start(data) {
-  let saved = data?.game;
-  if (!saved) { try { saved = JSON.parse(sessionStorage.getItem("gapdoi-game")); } catch {} }
-  if (saved && saved.grid) game.load(saved);
-  sync(game.tiles()); drawShooter(); hud();
-}
-window.claude?.hot?.snapshot?.(() => ({ game: game.save() }));
-
-const colAt = (e) => { const r = board.getBoundingClientRect(); return Math.max(0, Math.min(COLS - 1, Math.floor((e.clientX - r.left) / (r.width / COLS)))); };
-board.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !busy && !game.over) { aim = colAt(e); drawShooter(); } });
-board.addEventListener("pointerdown", (e) => { if (!game.over) { board.focus({ preventScroll: true }); shoot(colAt(e)); } });
-addEventListener("keydown", (e) => {
-  if (e.ctrlKey || e.metaKey || e.altKey || busy) return;
-  if (e.key === "ArrowLeft") aim = Math.max(0, aim - 1);
-  else if (e.key === "ArrowRight") aim = Math.min(COLS - 1, aim + 1);
-  else if (e.key === " " || e.key === "Enter" || e.key === "ArrowUp") { e.preventDefault(); return shoot(aim); }
-  else if (/^[1-5]$/.test(e.key)) return shoot(+e.key - 1);
-  else return;
-  e.preventDefault(); drawShooter();
-});
-const restart = () => { if (busy) return; game.restart(); sync([]); drawShooter(); hud(); save(); board.focus(); };
-$("restart").onclick = restart; $("again").onclick = restart;
-window.__game = game;
-window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
-}
-</script>
+<script type="module" src="./main.js"></script>
 </body>
 </html>
