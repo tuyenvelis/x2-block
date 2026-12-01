@@ -246,6 +246,7 @@ class OverlayService : Service() {
         if (TapService.instance == null) { setStatus("Chưa bật dịch vụ trợ năng (mở app Auto Bắn Khối để bật)"); return }
         if (store.palette.entries.isEmpty()) { setStatus("Chưa có bảng màu: bấm Màu để dạy"); return }
         if (panelCovers(cal)) { setStatus("Lớp phủ che bàn chơi: kéo ⠿ ra chỗ khác"); return }
+        if (store.legacyButtons > 0 && store.buttons.isEmpty()) setStatus("Nút dạy kiểu cũ bị bỏ qua: bấm Nút → Xoá hết nút → dạy lại")
         closeCheck()
         playing = true
         playBtn.text = "■"
@@ -349,7 +350,9 @@ class OverlayService : Service() {
 
     /** Bàn không đọc được: nếu một nút đã dạy đang hiện (đúng màu, đúng chỗ) thì bấm nó và chờ bảng đóng. */
     private fun pressButton(bmp: Bitmap): Boolean {
-        val b = store.buttons.firstOrNull { Palette.dist(Vision.patch(bmp, it.x, it.y), it.rgb) < 28 } ?: return false
+        val b = store.buttons.firstOrNull { btn ->
+            btn.points().withIndex().all { (i, p) -> Palette.dist(Vision.patch(bmp, p.first, p.second), btn.rgbs[i]) < 40 }
+        } ?: return false
         val tap = TapService.instance ?: return false
         tap.tap(b.x, b.y)
         setStatus("Bấm nút đóng bảng…")
@@ -372,7 +375,9 @@ class OverlayService : Service() {
                     val root = FrameLayout(this)
                     val text = TextView(this).apply {
                         setTextColor(Color.WHITE); textSize = 15f; setBackgroundColor(Color.argb(225, 33, 24, 44)); setPadding(dp(14), dp(10), dp(14), dp(10))
-                        text = "Chạm vào nút bot cần tự bấm khi bảng này hiện (vd nút Play xanh của bảng Level up).\nĐã dạy ${store.buttons.size} nút."
+                        text = "Chạm vào GIỮA nút bot cần tự bấm khi bảng này hiện (nút Play xanh của Level up, nút ✕ của bảng mua 2X). " +
+                            "Đừng dạy nút tốn kim cương.\nĐã dạy ${store.buttons.size} nút" +
+                            (if (store.legacyButtons > 0) " (${store.legacyButtons} nút kiểu cũ bị bỏ qua: bấm Xoá hết nút rồi dạy lại)" else "") + "."
                     }
                     val bar = LinearLayout(this).apply {
                         setBackgroundColor(Color.argb(225, 33, 24, 44)); setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -382,8 +387,10 @@ class OverlayService : Service() {
                     val touch = View(this)
                     touch.setOnTouchListener { _, e ->
                         if (e.action == MotionEvent.ACTION_UP) {
-                            val rgb = Vision.patch(bmp, e.rawX, e.rawY)
-                            store.buttons = store.buttons + ScreenButton(e.rawX, e.rawY, rgb)
+                            val step = dp(12).toFloat()
+                            val probe = ScreenButton(e.rawX, e.rawY, step, IntArray(9))
+                            val rgbs = probe.points().map { (x, y) -> Vision.patch(bmp, x, y) }.toIntArray()
+                            store.buttons = store.buttons + ScreenButton(e.rawX, e.rawY, step, rgbs)
                             closeTeach(root)
                             setStatus("Đã lưu nút (${store.buttons.size}). Tự bấm nút đó, rồi ▶")
                         }

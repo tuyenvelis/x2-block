@@ -54,7 +54,9 @@ ghi **toàn bộ màn hình**). Rồi mở game:
   bắn (bắt được cả cú ghép nhảy cóc 64 ×3 → 256), không được thì lấy giá trị kế tiếp của dãy nhân đôi đã học
   (2…64 → 128). Nhiều màu lạ cùng lúc (bảng Level up, quảng cáo) thì bot đứng chờ, không học.
 - **Nút**: khi một bảng che bàn chơi (Level up, mở khối mới), bấm Nút rồi chạm vào nút cần bấm (vd nút Play xanh).
-  Về sau, khi bàn không đọc được mà điểm đó đúng màu đã lưu, bot tự bấm rồi chơi tiếp (bấm 5 lần không đóng thì dừng).
+  Nút được nhận bằng "dấu vân tay" 3×3 điểm quanh chỗ chạm (cách nhau 12dp), không phải một điểm màu: nút ✕ trắng
+  và nút Play xanh không bị nhầm với nút xanh tốn kim cương. Khi bàn không đọc được mà cả 9 điểm khớp, bot tự bấm
+  rồi chơi tiếp (bấm 5 lần không đóng thì dừng). Đừng dạy nút tốn kim cương.
 - **▶ / ■** chơi / dừng; **Chậm/Vừa/Nhanh** đổi thời gian chờ giữa hai lần bắn.
 
 Build lại (cần JDK 17+ và Android SDK 34):

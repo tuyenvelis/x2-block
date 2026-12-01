@@ -41,16 +41,33 @@ class Store(ctx: Context) {
             prefs.edit().putString("palette", a.toString()).apply()
         }
 
-    /** Nút đóng bảng (Level up, mở khối mới…): bot bấm khi bàn không đọc được mà điểm này đúng màu đã lưu. */
+    /**
+     * Nút đóng bảng (Level up, mở khối mới…): bot bấm khi bàn không đọc được mà cả lưới 3x3 điểm quanh nút khớp màu
+     * đã lưu ("dấu vân tay"). Nút lưu kiểu cũ (một điểm) bị bỏ qua: một điểm màu dễ trùng nút tốn kim cương.
+     */
     var buttons: List<ScreenButton>
         get() {
             val a = JSONArray(prefs.getString("buttons", "[]"))
-            return List(a.length()) { val o = a.getJSONObject(it); ScreenButton(o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getInt("rgb")) }
+            return (0 until a.length()).mapNotNull { i ->
+                val o = a.getJSONObject(i)
+                val arr = o.optJSONArray("rgbs") ?: return@mapNotNull null
+                ScreenButton(o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("step").toFloat(), IntArray(arr.length()) { arr.getInt(it) })
+            }
         }
         set(v) {
             val a = JSONArray()
-            v.forEach { a.put(JSONObject().put("x", it.x.toDouble()).put("y", it.y.toDouble()).put("rgb", it.rgb)) }
+            v.forEach { b ->
+                a.put(JSONObject().put("x", b.x.toDouble()).put("y", b.y.toDouble()).put("step", b.step.toDouble())
+                    .put("rgbs", JSONArray().apply { b.rgbs.forEach { put(it) } }))
+            }
             prefs.edit().putString("buttons", a.toString()).apply()
+        }
+
+    /** Số nút lưu kiểu cũ (một điểm) đang bị bỏ qua. */
+    val legacyButtons: Int
+        get() {
+            val a = JSONArray(prefs.getString("buttons", "[]"))
+            return (0 until a.length()).count { !a.getJSONObject(it).has("rgbs") }
         }
 
     var tapDelayMs: Long
@@ -58,4 +75,7 @@ class Store(ctx: Context) {
         set(v) = prefs.edit().putLong("tapDelay", v).apply()
 }
 
-data class ScreenButton(val x: Float, val y: Float, val rgb: Int)
+/** Nút trên màn hình: tâm (x, y) và màu của lưới 3x3 điểm cách nhau step pixel, hàng trên trước. */
+class ScreenButton(val x: Float, val y: Float, val step: Float, val rgbs: IntArray) {
+    fun points() = (-1..1).flatMap { dy -> (-1..1).map { dx -> (x + dx * step) to (y + dy * step) } }
+}
