@@ -121,7 +121,11 @@ object Bot {
         return v + empty * 12
     }
 
-    private fun search(b: Board, values: List<Long>): Pair<Double, Int> {
+    /**
+     * values: các khối đã biết theo thứ tự. Hết khối đã biết mà còn depth thì lấy trung bình có trọng số trên spawn
+     * (tần suất các giá trị khối game vừa ra), như bot depth 3 của bản web.
+     */
+    private fun search(b: Board, values: List<Long>, depth: Int, spawn: Map<Long, Double>): Pair<Double, Int> {
         var bestVal = Double.NEGATIVE_INFINITY
         var bestCol = -1
         for (c in 0 until b.cols) {
@@ -130,15 +134,30 @@ object Bot {
             val before = h.score
             h.drop(c, values[0])
             val gain = (h.score - before).toDouble()
-            val v = if (values.size > 1) gain + search(h, values.drop(1)).first else gain + evaluate(h)
+            val v = when {
+                depth <= 1 -> gain + evaluate(h)
+                values.size > 1 -> gain + search(h, values.drop(1), depth - 1, spawn).first
+                spawn.isEmpty() -> gain + evaluate(h)
+                else -> {
+                    var sum = 0.0
+                    var w = 0.0
+                    for ((value, p) in spawn) { sum += p * search(h, listOf(value), depth - 1, spawn).first; w += p }
+                    gain + sum / w
+                }
+            }
             if (v > bestVal) { bestVal = v; bestCol = c }
         }
         return (if (bestCol < 0) -1e9 else bestVal) to bestCol
     }
 
     /** Cột nên bắn cho khối hiện tại, biết trước khối kế tiếp. -1 nếu không cột nào nhận. */
-    fun choose(b: Board, current: Long, next: Long?): Int =
-        search(b, if (next != null && next > 0) listOf(current, next) else listOf(current)).second
+    fun choose(b: Board, current: Long, next: Long?): Int = choose(b, current, next, 2, emptyMap())
+
+    /** depth 3: nhìn thêm một khối chưa biết, giá trị theo phân bố spawn (giá trị → trọng số). */
+    fun choose(b: Board, current: Long, next: Long?, depth: Int, spawn: Map<Long, Double>): Int {
+        val known = if (next != null && next > 0) listOf(current, next) else listOf(current)
+        return search(b, known, depth, spawn).second
+    }
 }
 
 fun isPowerOfTwo(v: Long) = v > 0 && (v and (v - 1)) == 0L

@@ -66,6 +66,7 @@ class OverlayService : Service() {
     private val checkViews = ArrayList<View>()
 
     @Volatile private var playing = false
+    @Volatile private var log: MoveLog? = null
     private var worker: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -206,7 +207,7 @@ class OverlayService : Service() {
         }
         status = TextView(this).apply {
             setTextColor(Color.WHITE); textSize = 11f; setPadding(dp(6), dp(3), dp(6), dp(2))
-            maxWidth = dp(230); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = dp(230); maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END
             text = if (store.calib == null) "Mở game, bấm Chỉnh" else "Sẵn sàng: bấm ▶"
         }
         val p = LinearLayout(this).apply {
@@ -256,16 +257,29 @@ class OverlayService : Service() {
     private fun stopPlaying(msg: String? = null) {
         playing = false
         main.post { playBtn.text = "▶"; if (msg != null) status.text = msg }
+        // lưu nhật ký lượt chơi vào Download/AutoBanKhoi để xem lại các nước trước khi dừng/thua
+        val l = log ?: return
+        log = null
+        if (l.moves == 0) return
+        Thread {
+            val name = l.export(this)
+            main.post {
+                status.text = (msg ?: "Đã dừng") + if (name != null) " · nhật ký: $name" else " · không lưu được nhật ký"
+            }
+        }.start()
     }
 
     private fun playLoop(cal: Calib) {
         val pal = store.palette
+        val log = MoveLog().also { it.header(cal, pal); this.log = it }
         var moves = 0
         var lastKey: String? = null
         var waits = 0
         var before: Board? = null // bàn trước nước vừa bắn, để đoán số khi gặp màu mới
         var shotValue = 0L
         var shotCol = -1
+        var predicted: Board? = null // bàn bot dự đoán sau nước vừa bắn (so với bàn thật ở nước sau)
+        val spawned = ArrayDeque<Long>() // các khối game vừa ra gần đây, để ước lượng khối thứ ba
         var buttonTaps = 0 // số lần bấm nút liên tiếp mà bàn chưa đọc lại được
         while (playing) {
             val bmp = grabFresh() ?: run { Thread.sleep(200); null } ?: continue
@@ -275,23 +289,27 @@ class OverlayService : Service() {
                 val learned = tryAutoLearn(rd, cal, pal, before?.copy()?.also { it.drop(shotCol, shotValue) })
                 if (learned != null) {
                     store.palette = pal
+                    log.note("tự học màu mới = $learned", rd)
                     setStatus("Tự học: màu mới = ${label(learned)}")
                     waits = 0
                     lastKey = null
                     continue
                 }
                 if (pressButton(bmp)) {
+                    log.note("bấm nút đóng bảng", rd)
                     if (++buttonTaps > 5) { stopPlaying("Bấm nút 5 lần mà bảng không đóng"); return }
                     waits = 0; lastKey = null; continue
                 }
                 if (waits < 24) { waits++; Thread.sleep(250); continue } // chờ thêm: bảng có thể đang hiện dần
-                // không đoán được: khối mới hoặc ô trống chưa dạy
+                // không đoán được: khối mới, ô trống chưa dạy, hoặc màn thua
+                log.note("dừng: màu lạ", rd)
                 stopPlaying("${Vision.cluster(rd.unknown).size} màu lạ: bấm Màu để dạy")
                 main.post { showCheck(rd, cal, "Bot dừng vì gặp màu chưa học (dấu ?). Bấm Màu để dạy:") }
                 return
             }
             if (!rd.ready) {
                 if (waits > 6 && pressButton(bmp)) {
+                    log.note("bấm nút đóng bảng", rd)
                     if (++buttonTaps > 5) { stopPlaying("Bấm nút 5 lần mà bảng không đóng"); return }
                     waits = 0; lastKey = null; continue
                 }
@@ -304,17 +322,26 @@ class OverlayService : Service() {
             if (key != lastKey) { lastKey = key; Thread.sleep(160); continue } // cần hai lần đọc giống nhau
             waits = 0
             buttonTaps = 0
+            predicted?.let { log.check(moves, it, rd) }
+            // khối mới game vừa ra là khối "tiếp" (hoặc khối đang chờ nếu game không cho xem trước)
+            spawned.addLast(if (rd.next > 0) rd.next else rd.current)
+            while (spawned.size > 60) spawned.removeFirst()
+            val spawn = spawned.groupingBy { it }.eachCount().mapValues { it.value.toDouble() / spawned.size }
+            val depth = if (spawned.size >= 12) 3 else 2
             val board = Board(cal.cols, cal.rows, Array(cal.cols) { rd.grid[it].copyOf() })
-            val col = Bot.choose(board, rd.current, rd.next.takeIf { it > 0 })
+            val col = Bot.choose(board, rd.current, rd.next.takeIf { it > 0 }, depth, spawn)
             if (col < 0) {
+                log.note("hết nước đi", rd)
                 stopPlaying("Hết nước đi sau $moves nước")
                 main.post { showCheck(rd, cal, "Bot thấy không cột nào bắn được. Số dưới đây là bot đọc được, so với màn hình:") }
                 return
             }
             val tap = TapService.instance ?: run { stopPlaying("Dịch vụ trợ năng bị tắt"); return }
             before = board.copy(); shotValue = rd.current; shotCol = col
-            tap.tap(cal.columnX(col), cal.tapY())
+            predicted = board.copy().also { it.drop(col, rd.current) }
             moves++
+            log.move(moves, rd, col, predicted, depth, spawn)
+            tap.tap(cal.columnX(col), cal.tapY())
             setStatus("Nước $moves: bắn ${label(rd.current)} vào cột ${col + 1}" + if (rd.next > 0) " · tiếp ${label(rd.next)}" else "")
             lastKey = null
             Thread.sleep(store.tapDelayMs)

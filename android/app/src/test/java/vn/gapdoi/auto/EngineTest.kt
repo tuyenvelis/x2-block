@@ -39,4 +39,18 @@ class EngineTest {
         assertEquals(false, b.canDrop(0, 4))
         assertEquals(true, b.canDrop(0, 128))
     }
+
+    @Test
+    fun depthThreeAlwaysPicksALegalColumn() {
+        var seed = 99L
+        fun rnd(n: Int): Int { seed = (seed * 16807) % 2147483647; return (seed % n).toInt() }
+        val spawn = mapOf(2L to 0.25, 4L to 0.25, 8L to 0.25, 16L to 0.25)
+        repeat(300) {
+            val b = Board(5, 7, Array(5) { LongArray(7) })
+            repeat(rnd(25)) { val c = rnd(5); val v = 1L shl (1 + rnd(5)); if (b.canDrop(c, v)) b.drop(c, v) }
+            val cur = 1L shl (1 + rnd(4)); val nxt = 1L shl (1 + rnd(4))
+            val c = Bot.choose(b, cur, nxt, 3, spawn)
+            if (c >= 0) assertTrue(b.canDrop(c, cur)) else assertTrue((0 until 5).none { b.canDrop(it, cur) })
+        }
+    }
 }
