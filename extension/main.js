@@ -57,10 +57,15 @@ function hud() {
 function chip(v) { const el = document.createElement("div"); el.append(document.createElement("i")); paint(el, v); el.classList.add("chip"); return el; }
 async function showMilestone(m) {
   const box = $("mile");
-  $("mileTitle").textContent = `Mốc mới ${label(m.milestone)}!`;
+  $("mileTitle").textContent = m.unlocked.length ? `Mốc mới ${label(m.milestone)}!` : `Mốc đầu tiên ${label(m.milestone)}!`;
   const row = $("mileRow"); row.replaceChildren();
-  row.append("Mở khối", ...m.unlocked.map(chip));
-  if (m.removed.length) row.append(" · Loại khối", ...m.removed.map(chip));
+  if (m.unlocked.length) {
+    row.append("Mở khối", ...m.unlocked.map(chip));
+    if (m.removed.length) row.append(" · Loại khối", ...m.removed.map(chip));
+  } else {
+    // the first milestone (1024) changes nothing yet: say what the next one brings
+    row.append(`Đạt ${label(m.nextMilestone)} để mở khối`, chip(m.nextMilestone / 16));
+  }
   box.hidden = false; box.classList.remove("in"); void box.offsetWidth; box.classList.add("in");
   await wait(1500);
   box.hidden = true;

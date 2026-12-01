@@ -3,8 +3,9 @@
 export const COLS = 5;
 export const ROWS = 7;
 export const POOL_SIZE = 6; // at most six values in the spawn pool
-export const EARLY_GAP = 3; // early game: 2^e joins the pool when the biggest tile reaches 2^(e+3), up to 64
-export const LATE_GAP = 5; // after that: one new value per doubling from 4096 on, 1/32 of the biggest tile
+export const START_HI = 6; // the game starts with 2..64 in the pool
+export const FIRST_MILESTONE = 10; // 1024: milestones are counted from the first 1024
+export const UNLOCK_GAP = 4; // from 2048 on, each new biggest tile 2^e unlocks 2^(e-4) (2048 -> 128)
 
 const log2 = (v) => Math.round(Math.log2(v));
 
@@ -25,11 +26,11 @@ export class MergeGame {
     this.next = this.spawn();
   }
 
-  // Spawn pool: exponents lo..hi. hi = max(3, min(maxExp - 3, 6), maxExp - 5); lo = max(1, hi - 5).
-  // A milestone (new biggest tile) that raises hi unlocks one higher value; once the pool holds
-  // six values, each unlock also retires the lowest one.
+  // Spawn pool: exponents lo..hi, always six values. hi = max(6, maxExp - 4); lo = hi - 5.
+  // Every new biggest tile from 1024 on is a milestone; from 2048 on each one unlocks one higher
+  // value and retires the lowest.
   spawnRange(maxExp = this.maxExp) {
-    const hi = Math.max(3, Math.min(maxExp - EARLY_GAP, 6), maxExp - LATE_GAP);
+    const hi = Math.max(START_HI, maxExp - UNLOCK_GAP);
     return [Math.max(1, hi - POOL_SIZE + 1), hi];
   }
 
@@ -87,14 +88,14 @@ export class MergeGame {
       const [lo0, hi0] = this.spawnRange();
       this.maxExp = top;
       const [lo, hi] = this.spawnRange();
-      if (hi === hi0) continue;
+      if (top < FIRST_MILESTONE) continue;
       const gone = [];
       for (let cc = 0; cc < COLS; cc++) for (let r = 0; r < ROWS; r++) {
         const t = this.cells[cc][r];
         if (t && log2(t.v) < lo) { gone.push(t.id); this.cells[cc][r] = null; }
       }
       const range = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => 2 ** (a + i));
-      steps.push({ type: "milestone", milestone: 2 ** top, unlocked: range(hi0 + 1, hi), removed: range(lo0, lo - 1), gone, tiles: this.tiles() });
+      steps.push({ type: "milestone", milestone: 2 ** top, nextMilestone: 2 ** (top + 1), unlocked: range(hi0 + 1, hi), removed: range(lo0, lo - 1), gone, tiles: this.tiles() });
       if (gone.length) {
         const moved = this.settle(); // tiles below a removed one move up to fill the gap
         if (moved.length) steps.push({ type: "fall", tiles: this.tiles() });

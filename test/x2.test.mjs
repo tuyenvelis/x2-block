@@ -72,30 +72,33 @@ test("game over when no column can take the next value", () => {
   assert.equal(g.over, true);
 });
 
-test("spawn pool: a milestone unlocks one value; past six values it also retires the lowest", () => {
+test("spawn pool: 2..64 from the start; from 2048 each milestone unlocks one value and retires the lowest", () => {
   const g = new MergeGame({ rng: () => 0.999 });
-  assert.deepEqual(g.spawnRange(), [1, 3]); // 2, 4, 8
-  assert.deepEqual(g.spawnRange(7), [1, 4]); // 128 unlocks 16
-  assert.deepEqual(g.spawnRange(9), [1, 6]); // 512 unlocks 64: 2..64
-  assert.deepEqual(g.spawnRange(11), [1, 6]); // 1024 and 2048: no change
-  assert.deepEqual(g.spawnRange(12), [2, 7]); // 4096 unlocks 128, retires 2
-  assert.deepEqual(g.spawnRange(13), [3, 8]); // 8192 unlocks 256, retires 4
+  assert.deepEqual(g.spawnRange(), [1, 6]); // 2..64
+  assert.deepEqual(g.spawnRange(9), [1, 6]);
+  assert.deepEqual(g.spawnRange(10), [1, 6]); // 1024: first milestone, nothing changes
+  assert.deepEqual(g.spawnRange(11), [2, 7]); // 2048 unlocks 128, retires 2
+  assert.deepEqual(g.spawnRange(12), [3, 8]); // 4096 unlocks 256, retires 4
 });
 
-test("reaching 128 is a milestone that unlocks 16 and retires nothing", () => {
-  const g = game({ 0: [64], 3: [2] }, 64, { maxExp: 6 });
-  const steps = g.drop(0);
-  const m = steps.find((s) => s.type === "milestone");
-  assert.deepEqual([m.milestone, m.unlocked, m.removed, m.gone], [128, [16], [], []]);
+test("below 1024 a new biggest tile is not a milestone", () => {
+  const g = game({ 0: [256], 3: [2] }, 256, { maxExp: 8 });
+  assert.ok(!g.drop(0).some((s) => s.type === "milestone"));
+});
+
+test("the first 1024 is a milestone that unlocks and retires nothing", () => {
+  const g = game({ 0: [512], 3: [2] }, 512, { maxExp: 9 });
+  const m = g.drop(0).find((s) => s.type === "milestone");
+  assert.deepEqual([m.milestone, m.nextMilestone, m.unlocked, m.removed, m.gone], [1024, 2048, [], [], []]);
   assert.equal(g.snapshot().grid[3][0], 2);
 });
 
-test("reaching 4096 unlocks 128, retires 2, clears every 2 and the column closes the gap", () => {
-  const g = game({ 0: [2048], 2: [16, 2, 8], 4: [2] }, 2048, { maxExp: 11 });
+test("reaching 2048 unlocks 128, retires 2, clears every 2 and the column closes the gap", () => {
+  const g = game({ 0: [1024], 2: [16, 2, 8], 4: [2] }, 1024, { maxExp: 10 });
   g.next = 2; // a queued 2 is redrawn from the new pool
   const steps = g.drop(0);
   const m = steps.find((s) => s.type === "milestone");
-  assert.deepEqual([m.milestone, m.unlocked, m.removed, m.gone.length], [4096, [128], [2], 2]);
+  assert.deepEqual([m.milestone, m.unlocked, m.removed, m.gone.length], [2048, [128], [2], 2]);
   assert.ok(steps.some((x) => x.type === "fall"));
   const s = g.snapshot();
   assert.deepEqual(s.grid[2].slice(0, 3), [16, 8, 0]); // the 2 is gone and 8 moved up into its place

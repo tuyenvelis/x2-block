@@ -21,22 +21,19 @@ rea-games: đọc `{tape, inputs}` từ stdin, in `{trace, tapeUsed}`.
 ## Constants
 
 - Lưới: 5 cột × 7 hàng. Khối dính lên trần (trọng lực hướng lên), bệ bắn ở dưới.
-- Khối sinh ra là lũy thừa của 2, từ `2^lo` đến `2^hi`, chọn đều. `maxExp` là số mũ của khối lớn nhất từng có
-  trên bàn (bắt đầu = 1).
-  - `hi = max(3, min(maxExp − 3, 6), maxExp − 5)`; `lo = max(1, hi − 5)` (tối đa 6 giá trị).
-- **Mở mốc.** Khi khối lớn nhất lập kỷ lục mới mà làm `hi` tăng, đó là một mốc: mở khối `2^hi` mới, và khi đã đủ 6
-  giá trị thì loại khối thấp nhất. Bảng mốc:
+- Khối sinh ra là lũy thừa của 2, luôn 6 giá trị `2^lo`..`2^hi`, chọn đều. `maxExp` là số mũ của khối lớn nhất
+  từng có trên bàn (bắt đầu = 1).
+  - `hi = max(6, maxExp − 4)`; `lo = hi − 5`. Đầu game: 2–64.
+- **Mở mốc.** Mốc được tính từ khối 1024 đầu tiên: mỗi lần khối lớn nhất lập kỷ lục mới từ 1024 trở lên là một mốc.
+  Mốc 1024 chưa đổi gì; từ 2048, mỗi mốc mở một khối cao hơn và loại khối thấp nhất. Bảng mốc:
 
   | Khối lớn nhất đạt | Mở khối | Loại khối | Khối được bắn ra |
   |---|---|---|---|
-  | (bắt đầu) | 2, 4, 8 | | 2–8 |
-  | 128 | 16 | | 2–16 |
-  | 256 | 32 | | 2–32 |
-  | 512 | 64 | | 2–64 |
-  | 1024, 2048 | | | 2–64 |
-  | 4096 | 128 | 2 | 4–128 |
-  | 8192 | 256 | 4 | 8–256 |
-  | mỗi lần nhân đôi sau đó | +1 bậc | −1 bậc | 6 giá trị, cao nhất = 1/32 khối lớn nhất |
+  | (bắt đầu) | | | 2–64 |
+  | 1024 (mốc đầu tiên) | | | 2–64 |
+  | 2048 | 128 | 2 | 4–128 |
+  | 4096 | 256 | 4 | 8–256 |
+  | mỗi lần nhân đôi sau đó | +1 bậc | −1 bậc | cao nhất = 1/16 khối lớn nhất |
 
 ## Randomness (the tape order)
 
@@ -57,10 +54,10 @@ Một bước là một input: `drop(c)` hoặc `restart`.
 4. **Trọng lực.** Mỗi cột dồn lên trần, không còn lỗ hổng.
 5. Khối hoạt động của lượt sau = các khối vừa ghép + các khối vừa di chuyển. Lặp từ bước 3 tới khi không còn ghép
    (phản ứng dây chuyền / combo).
-6. **Mốc.** Nếu khối lớn nhất mới làm `hi` tăng: mở khối mới; mọi khối nhỏ hơn `2^lo` (khối bị loại) biến mất
+6. **Mốc.** Nếu khối lớn nhất lập kỷ lục mới từ 1024 trở lên: đó là một mốc; nếu nó làm `hi` tăng thì mở khối mới, và mọi khối nhỏ hơn `2^lo` (khối bị loại) biến mất
    khỏi bàn, các khối bên dưới trong cùng cột dồn lên lấp chỗ (trọng lực), rồi giải ghép tiếp với các khối đã dồn.
    Ghép tiếp có thể lập mốc nữa, nên lặp lại bước này. Engine trả bước `milestone` (`milestone`, `unlocked`,
-   `removed`, `gone`) để trang hiện bảng "Mốc mới".
+   `removed`, `gone`, `nextMilestone`) để trang hiện bảng "Mốc mới".
 7. `current ← next`, rút `next` mới, `best = max(best, score)`.
 8. `over` khi không cột nào nhận được `current`.
 
@@ -82,7 +79,7 @@ hưởng trạng thái.
 ## Coverage
 
 `node --test test/*.test.mjs`: đặt khối, ghép ×2 và ×4, phản ứng dây chuyền, ghép sau trọng lực, cột đầy, hết lượt,
-bảng mốc, mốc 128 (mở 16, không loại), mốc 4096 (mở 128, loại 2, cột dồn lên), 50 ván ngẫu nhiên × tối đa 400 nước (không lỗ hổng, chỉ lũy thừa của 2,
+bảng mốc, dưới 1024 không có mốc, mốc 1024 (không đổi gì), mốc 2048 (mở 128, loại 2, cột dồn lên), 50 ván ngẫu nhiên × tối đa 400 nước (không lỗ hổng, chỉ lũy thừa của 2,
 điểm không giảm), runner đọc tape.
 
 ## Not covered
