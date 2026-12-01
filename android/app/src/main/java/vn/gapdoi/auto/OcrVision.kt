@@ -121,36 +121,52 @@ class OcrVision {
     var lastOcrCalls = 0
         private set
 
-    private fun readCell(bmp: Bitmap, cal: Calib, c: Int, r: Int, found: List<Found>?): Long? {
+    private fun readCell(bmp: Bitmap, cal: Calib, c: Int, r: Int, found: List<Found>?, minPlausible: Long): Long? {
         val (rgb, isBlock) = cellColor(bmp, cal, c, r)
         if (!isBlock) return 0
         val cell = cellRect(cal, c, r)
-        var v = found?.filter { f ->
+        var f = found?.filter { f ->
             f.value != null && cell.contains(f.box.exactCenterX().toInt(), f.box.exactCenterY().toInt())
-        }?.maxByOrNull { it.box.width() * it.box.height() }?.value
-        if (v == null) {
+        }?.maxByOrNull { it.box.width() * it.box.height() }
+        if (f == null) {
             // đọc riêng ô này, phóng to (chữ số đơn lẻ hay bị bỏ sót khi đọc cả bàn)
             lastOcrCalls++
-            v = ocr(bmp, cell, scale = 160f / cal.cellH.coerceAtLeast(1f)).mapNotNull { it.value }.firstOrNull()
+            f = ocr(bmp, cell, scale = 160f / cal.cellH.coerceAtLeast(1f)).filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }
         }
-        if (v != null) remember(rgb, v) else v = fromColor(rgb)
+        var v = f?.value
+        // ô vừa đổi không thể nhỏ hơn khối nhỏ nhất game đang ra: OCR đã đánh rơi đơn vị ("8M" → "8")
+        if (v != null && v < minPlausible) v = Numbers.recoverUnit(f!!.text, minPlausible)
+        if (v != null) remember(rgb, v) else if (f == null) v = fromColor(rgb)?.takeIf { it >= minPlausible }
         return v
     }
 
+    /** Quên số đã nhớ của một ô (vd khi bàn đọc được lệch với dự đoán), để lần đọc sau chạy OCR lại. */
+    fun forget(c: Int, r: Int) {
+        if (c in cellVal.indices && r in cellVal[c].indices) { cellVal[c][r] = -1; cellSig[c][r] = null }
+    }
+
+    private val slotText = arrayOf("", "")
+
     private fun readSlot(bmp: Bitmap, cal: Calib, i: Int): Long {
+        slotText[i] = ""
         val x = if (i == 0) cal.currentX else cal.nextX
         val y = if (i == 0) cal.currentY else cal.nextY
         val rgb = Vision.patch(bmp, x, y)
         if (!bright(rgb)) return 0
         val rect = slotRect(cal, i)
         lastOcrCalls++
-        val v = ocr(bmp, rect, scale = (2.2f * 160f / rect.width()).coerceIn(1f, 4f))
-            .filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }?.value
-        if (v != null) { remember(rgb, v); return v }
+        val f = ocr(bmp, rect, scale = (2.2f * 160f / rect.width()).coerceIn(1f, 4f))
+            .filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }
+        val v = f?.value
+        if (v != null) { slotText[i] = f.text; remember(rgb, v); return v }
         return fromColor(rgb) ?: 0
     }
 
-    fun read(bmp: Bitmap, cal: Calib): Reading {
+    /**
+     * minPlausible: khối nhỏ nhất game đang ra, từ các khối đã thấy (0 nếu chưa biết). Ngưỡng dùng thật là số lớn hơn
+     * giữa nó và (khối chờ lớn nhất / 32); ô đọc ra nhỏ hơn ngưỡng là đọc sai.
+     */
+    fun read(bmp: Bitmap, cal: Calib, minPlausible: Long = 0): Reading {
         lastOcrCalls = 0
         if (cal != cacheCal) {
             cacheCal = cal
@@ -173,13 +189,29 @@ class OcrVision {
             words = found.filter { it.words }.map { it.text }.distinct()
         }
 
+        // Khối chờ/kế tiếp đọc trước: game luôn ra 6 mức khối liền nhau, nên khối nhỏ nhất còn trên bàn ≥ khối lớn
+        // nhất trong hai khối chờ / 32 (mức thấp hơn đã bị loại và xoá khỏi bàn). Ô đọc ra nhỏ hơn = OCR đánh rơi đơn vị.
+        val slots = LongArray(2)
+        if (!popup) for (i in 0..1) {
+            val sig = signature(bmp, slotRect(cal, i))
+            slots[i] = if (same(sig, slotSig[i]) && slotVal[i] > 0) slotVal[i] else readSlot(bmp, cal, i)
+            slotSig[i] = sig; slotVal[i] = slots[i]
+        }
+        var bound = maxOf(minPlausible, maxOf(slots[0], slots[1]) / 32)
+        // một khối chờ đọc ra nhỏ hơn ngưỡng (khối kia lớn): nó bị rơi đơn vị, vd "8" bên cạnh 4M là 8M
+        for (i in 0..1) if (slots[i] in 1 until bound) {
+            Numbers.recoverUnit(slotText[i], bound)?.let { slots[i] = it; slotVal[i] = it }
+        }
+        bound = maxOf(minPlausible, maxOf(slots[0], slots[1]) / 32)
+
         val unknown = ArrayList<Unknown>()
         val grid = Array(cal.cols) { LongArray(cal.rows) }
         for (c in 0 until cal.cols) for (r in 0 until cal.rows) {
             val v: Long? = when {
                 popup -> cellColor(bmp, cal, c, r).let { if (!it.second) 0L else null }
-                same(sigs[c][r], cellSig[c][r]) && cellVal[c][r] >= 0 -> cellVal[c][r]
-                else -> readCell(bmp, cal, c, r, found)
+                // số đã nhớ vẫn dùng nếu ô không đổi, trừ khi nó dưới ngưỡng (khối đó đã bị loại: số nhớ là sai)
+                same(sigs[c][r], cellSig[c][r]) && (cellVal[c][r] == 0L || cellVal[c][r] >= maxOf(bound, 1)) -> cellVal[c][r]
+                else -> readCell(bmp, cal, c, r, found, bound)
             }
             grid[c][r] = v ?: -1
             if (!popup) { cellSig[c][r] = sigs[c][r]; cellVal[c][r] = v ?: -1 }
@@ -187,12 +219,6 @@ class OcrVision {
         }
         if (!cal.stickTop) for (col in grid) col.reverse()
 
-        val slots = LongArray(2)
-        if (!popup) for (i in 0..1) {
-            val sig = signature(bmp, slotRect(cal, i))
-            slots[i] = if (same(sig, slotSig[i]) && slotVal[i] > 0) slotVal[i] else readSlot(bmp, cal, i)
-            slotSig[i] = sig; slotVal[i] = slots[i]
-        }
         if (popup) unknown.add(Unknown(Color.BLACK, (cal.left + cal.right) / 2, (cal.top + cal.bottom) / 2))
         return Reading(grid, slots[0], slots[1], unknown, popup, words)
     }

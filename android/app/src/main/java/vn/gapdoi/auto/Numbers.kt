@@ -65,4 +65,15 @@ object Numbers {
         while (x >= 1000 && i < names.size - 1) { x /= 1000; i++ }
         return "$x${names[i]}"
     }
+
+    /**
+     * OCR hay đánh rơi chữ đơn vị ("8M" → "8"). Nếu raw là số trơn mà nhỏ hơn mức có thể có (minPlausible: khối nhỏ
+     * nhất game đang ra), thử gắn K/M/B/T và lấy giá trị nhỏ nhất đạt mức đó. null nếu không cứu được.
+     */
+    fun recoverUnit(raw: String, minPlausible: Long): Long? {
+        val t = clean(raw)
+        if (t.isEmpty() || t.last() in units.keys) return null
+        for (u in "KMBT") { val p = parse(t + u) ?: continue; if (p >= minPlausible) return p }
+        return null
+    }
 }

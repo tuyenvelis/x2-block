@@ -285,6 +285,7 @@ class OverlayService : Service() {
         var shotFrame: List<IntArray>? = null // màn lúc vừa chạm: phải thấy màn đổi rồi mới đọc bàn tiếp
         var shotAt = 0L
         var readStart = 0L
+        var movingSince = 0L // màn chuyển động liên tục từ lúc nào
         while (playing) {
             val bmp = grabFresh() ?: run { Thread.sleep(200); null } ?: continue
             if (shotFrame != null) {
@@ -294,10 +295,20 @@ class OverlayService : Service() {
             }
             if (readStart == 0L) readStart = System.currentTimeMillis()
             // màn còn đang chuyển động (hoạt ảnh bắn/ghép): chờ, không tốn OCR. So chữ ký màu, gần như tức thì.
+            // Màn có thể chuyển động mãi (bảng Level up có luồng sáng xoay): quá 1,5 s thì thôi chờ, đọc luôn để
+            // nhận ra bảng che và bấm nút đã dạy.
             val frame = ocr.frameKey(bmp, cal)
-            if (!ocr.sameFrame(lastFrame, frame)) { lastFrame = frame; Thread.sleep(110); continue }
-            val rd = ocr.read(bmp, cal)
-            val ocrCalls = ocr.lastOcrCalls
+            if (!ocr.sameFrame(lastFrame, frame)) {
+                lastFrame = frame
+                if (movingSince == 0L) movingSince = System.currentTimeMillis()
+                val moving = System.currentTimeMillis() - movingSince
+                if (moving < 1500) { Thread.sleep(110); continue }
+                if (moving > 4000) setStatus("Màn hình chuyển động liên tục ${moving / 1000}s: đang tìm nút đã dạy…")
+            } else movingSince = 0L
+            // khối nhỏ nhất game đang ra (sau vài nước): ô vừa đổi không thể nhỏ hơn
+            val minPlausible = if (spawned.size >= 6) spawned.min() else 0L
+            var rd = ocr.read(bmp, cal, minPlausible)
+            var ocrCalls = ocr.lastOcrCalls
             if (rd.unknown.isNotEmpty() && waits > 6) {
                 // ô không đọc được kéo dài, hoặc có bảng che (LEVEL UP, 2X…): thử bấm nút đã dạy
                 if (pressButton(bmp)) {
@@ -319,13 +330,27 @@ class OverlayService : Service() {
                     waits = 0; lastKey = null; continue
                 }
                 waits++
-                if (waits % 10 == 0) setStatus("Đang chờ bàn chơi đứng yên… (${waits / 4}s)")
+                if (rd.popup && waits % 6 == 0) {
+                    val n = store.buttons.size
+                    setStatus("Có bảng che (${rd.words.take(2).joinToString(" ")}): chưa khớp nút nào trong $n nút đã dạy" +
+                        if (n == 0 || store.legacyButtons > 0) ". Bấm Nút để dạy nút đóng bảng này" else "")
+                } else if (waits % 10 == 0) setStatus("Đang chờ bàn chơi đứng yên… (${waits / 4}s)")
                 Thread.sleep(250)
                 continue
             }
             waits = 0
             buttonTaps = 0
-            predicted?.let { log.check(moves, it, rd) }
+            predicted?.let { p ->
+                // ô lệch dự đoán: quên số đã nhớ và đọc lại ngay một lần (số đọc sai không bị dùng lại mãi)
+                val off = (0 until cal.cols).flatMap { c -> (0 until cal.rows).filter { r -> p.cells[c][r] != rd.grid[c][r] }.map { c to it } }
+                if (off.isNotEmpty()) {
+                    off.forEach { (c, r) -> ocr.forget(c, if (cal.stickTop) r else cal.rows - 1 - r) }
+                    val again = ocr.read(bmp, cal, minPlausible)
+                    ocrCalls += ocr.lastOcrCalls
+                    if (again.ready) rd = again
+                }
+                log.check(moves, p, rd)
+            }
             // khối mới game vừa ra là khối "tiếp" (hoặc khối đang chờ nếu game không cho xem trước)
             spawned.addLast(if (rd.next > 0) rd.next else rd.current)
             while (spawned.size > 60) spawned.removeFirst()
@@ -349,6 +374,7 @@ class OverlayService : Service() {
             setStatus("Nước $moves: bắn ${label(rd.current)} vào cột ${col + 1}" + if (rd.next > 0) " · tiếp ${label(rd.next)}" else "")
             lastKey = null
             lastFrame = null
+            movingSince = 0L
             Thread.sleep(store.tapDelayMs)
         }
     }

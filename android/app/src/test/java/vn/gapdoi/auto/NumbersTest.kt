@@ -70,4 +70,11 @@ class NumbersTest {
         assertEquals("1B", Numbers.label(1L shl 30))
         for (e in 1..60) assertEquals(1L shl e, Numbers.parse(Numbers.label(1L shl e))) // đọc lại đúng số
     }
+
+    @Test fun recoversADroppedUnit() {
+        assertEquals(1L shl 23, Numbers.recoverUnit("8", 262144)) // "8M" đọc thành "8"; 8K quá nhỏ
+        assertEquals(131072L, Numbers.recoverUnit("131", 65536))
+        assertNull(Numbers.recoverUnit("8M", 262144)) // đã có đơn vị
+        assertEquals(8192L, Numbers.recoverUnit("8", 4096))
+    }
 }
