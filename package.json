@@ -1,0 +1,12 @@
+{
+  "name": "x2-block",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Gấp Đôi: game bắn khối số nhân đôi chạy trên web, làm theo quy trình rea-games.",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "python3 -m http.server 8000"
+  }
+}

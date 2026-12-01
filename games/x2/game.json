@@ -1,0 +1,8 @@
+{
+  "name": "x2",
+  "title": "Gấp Đôi",
+  "original": { "repo": null, "license": "proprietary (closed Android app); nothing vendored", "path": null },
+  "ports": {
+    "web": { "cmd": ["node", "ports/web/run.mjs"], "play": "ports/web/index.html", "verified": false }
+  }
+}
