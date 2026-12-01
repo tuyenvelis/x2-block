@@ -687,6 +687,10 @@ class OverlayService : Service() {
             setPadding(dp(14), dp(10), dp(14), dp(8))
             background = GradientDrawable().apply { setColor(Color.argb(240, 33, 24, 44)); cornerRadius = dp(14).toFloat() }
             addView(TextView(context).apply { text = title; setTextColor(Color.WHITE); textSize = 14f })
+            if (rd.words.isNotEmpty()) addView(TextView(context).apply {
+                text = "Chữ thấy trên bàn: " + rd.words.joinToString(" · ") { "\"$it\"" }
+                setTextColor(Color.rgb(255, 228, 92)); textSize = 12f
+            })
             addView(LinearLayout(context).apply {
                 addView(button("Đóng") { closeCheck() })
                 addView(button("Đọc lại") { closeCheck(); inspect() })

@@ -19,6 +19,21 @@ class NumbersTest {
         assertEquals(512L, Numbers.parse("5I2"))
     }
 
+    @Test fun x2BlocksTruncatedThousands() {
+        assertEquals(131072L, Numbers.parse("131K"))
+        assertEquals(262144L, Numbers.parse("262K"))
+        assertEquals(32768L, Numbers.parse("32K"))
+        assertEquals(16384L, Numbers.parse("16K"))
+        assertEquals(1L shl 23, Numbers.parse("8M"))
+        assertEquals(1L shl 19, Numbers.parse("524K"))
+        assertEquals(1L shl 20, Numbers.parse("1M"))
+        assertEquals(1L shl 27, Numbers.parse("134M"))
+        assertEquals(1L shl 33, Numbers.parse("8B"))
+        assertEquals(131072L, Numbers.parse("131 K"))
+        assertEquals(131072L, Numbers.parse("130K")) // OCR đọc lệch 1 chữ số vẫn ra đúng khối (quy tắc K = 1024, lệch ≤ 3%)
+        assertNull(Numbers.parse("300K")) // không gần lũy thừa nào của 2
+    }
+
     @Test fun suffixesEitherThousandOr1024() {
         assertEquals(16384L, Numbers.parse("16K"))
         assertEquals(1048576L, Numbers.parse("1M"))
@@ -40,6 +55,9 @@ class NumbersTest {
         assertTrue(Numbers.isWords("2X"))
         assertTrue(Numbers.isWords("NEW BLOCK UNLOCK"))
         assertFalse(Numbers.isWords("16K"))
+        assertFalse(Numbers.isWords("W")) // vương miện đọc nhầm
+        assertFalse(Numbers.isWords("8M W"))
+        assertFalse(Numbers.isWords("13 K"))
         assertFalse(Numbers.isWords("4096"))
     }
 }

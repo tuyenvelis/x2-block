@@ -51,6 +51,7 @@ class Reading(
     val next: Long,
     val unknown: List<Unknown>,
     val popup: Boolean = false, // có chữ (LEVEL UP, 2X…) trong vùng bàn chơi: đang có bảng che
+    val words: List<String> = emptyList(), // các chữ làm bot nghĩ có bảng che (để hiện khi Kiểm)
 ) {
     /** Đọc đủ, không có ô lạ và không có lỗ hổng giữa cột (lỗ hổng = đang chụp giữa hoạt ảnh). */
     val ready: Boolean

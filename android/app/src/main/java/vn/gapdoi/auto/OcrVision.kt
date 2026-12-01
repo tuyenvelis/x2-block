@@ -24,7 +24,7 @@ class OcrVision {
     private val colorMemory = Palette() // màu → số, tự học từ OCR
     private val conflicted = ArrayList<Int>() // màu từng ứng với 2 số khác nhau: không tin
 
-    class Found(val value: Long?, val words: Boolean, val box: Rect)
+    class Found(val value: Long?, val words: Boolean, val box: Rect, val text: String)
 
     private fun ocr(bmp: Bitmap, crop: Rect, scale: Float = 1f): List<Found> {
         val r = Rect(crop).apply { intersect(0, 0, bmp.width, bmp.height) }
@@ -33,10 +33,17 @@ class OcrVision {
         if (scale != 1f) img = Bitmap.createScaledBitmap(img, (r.width() * scale).toInt(), (r.height() * scale).toInt(), true)
         val text = runCatching { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 3, TimeUnit.SECONDS) }.getOrNull() ?: return emptyList()
         val out = ArrayList<Found>()
-        for (block in text.textBlocks) for (line in block.lines) for (el in line.elements) {
-            val b = el.boundingBox ?: continue
-            val screen = Rect((r.left + b.left / scale).toInt(), (r.top + b.top / scale).toInt(), (r.left + b.right / scale).toInt(), (r.top + b.bottom / scale).toInt())
-            out.add(Found(Numbers.parse(el.text), Numbers.isWords(el.text) || Numbers.isWords(line.text), screen))
+        fun toScreen(b: Rect) = Rect((r.left + b.left / scale).toInt(), (r.top + b.top / scale).toInt(), (r.left + b.right / scale).toInt(), (r.top + b.bottom / scale).toInt())
+        for (block in text.textBlocks) for (line in block.lines) {
+            // cả dòng trước: ML Kit hay tách "131K" thành "131" và "K"
+            val lb = line.boundingBox
+            val whole = Numbers.parse(line.text)
+            if (lb != null && whole != null) { out.add(Found(whole, false, toScreen(lb), line.text)); continue }
+            for (el in line.elements) {
+                val b = el.boundingBox ?: continue
+                out.add(Found(Numbers.parse(el.text), Numbers.isWords(el.text), toScreen(b), el.text))
+            }
+            if (lb != null && Numbers.isWords(line.text)) out.add(Found(null, true, toScreen(lb), line.text))
         }
         return out
     }
@@ -72,6 +79,7 @@ class OcrVision {
         val boardRect = Rect(cal.left.toInt() - pad, cal.top.toInt() - pad, cal.right.toInt() + pad, cal.bottom.toInt() + pad)
         val found = ocr(bmp, boardRect)
         val popup = found.any { it.words }
+        val words = found.filter { it.words }.map { it.text }.distinct()
 
         val grid = Array(cal.cols) { LongArray(cal.rows) }
         for (c in 0 until cal.cols) for (r in 0 until cal.rows) {
@@ -108,7 +116,7 @@ class OcrVision {
         val current = if (popup) 0 else slot(cal.currentX, cal.currentY, cal.cellW * 0.9f)
         val next = if (popup) 0 else slot(cal.nextX, cal.nextY, cal.cellW * 0.55f)
         if (popup) unknown.add(Unknown(Color.BLACK, (cal.left + cal.right) / 2, (cal.top + cal.bottom) / 2))
-        return Reading(grid, current, next, unknown, popup)
+        return Reading(grid, current, next, unknown, popup, words)
     }
 
     fun close() = recognizer.close()
