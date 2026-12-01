@@ -131,13 +131,13 @@ object Vision {
         return Reading(grid, current, next, unknown)
     }
 
-    /** Gom màu lạ thành nhóm (mỗi nhóm hỏi người dùng một lần), nhóm nhiều mẫu nhất trước. */
-    fun cluster(unknown: List<Unknown>): List<Unknown> {
+    /** Gom màu lạ thành nhóm (mỗi nhóm hỏi người dùng một lần), kèm số điểm mẫu; nhóm nhiều mẫu nhất trước. */
+    fun cluster(unknown: List<Unknown>): List<Pair<Unknown, Int>> {
         val groups = ArrayList<Pair<Unknown, Int>>()
         for (u in unknown) {
             val i = groups.indexOfFirst { Palette.dist(it.first.rgb, u.rgb) < Palette.MATCH_DIST }
             if (i >= 0) groups[i] = groups[i].first to groups[i].second + 1 else groups.add(u to 1)
         }
-        return groups.sortedByDescending { it.second }.map { it.first }
+        return groups.sortedByDescending { it.second }
     }
 }

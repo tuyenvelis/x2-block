@@ -14,6 +14,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -61,6 +63,7 @@ class OverlayService : Service() {
     private lateinit var speedBtn: Button
     private var calibView: View? = null
     private var dialog: View? = null
+    private val checkViews = ArrayList<View>()
 
     @Volatile private var playing = false
     private var worker: Thread? = null
@@ -90,7 +93,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         playing = false
-        listOfNotNull(panel, calibView, dialog).forEach { runCatching { wm.removeView(it) } }
+        (listOfNotNull(panel, calibView, dialog) + checkViews).forEach { runCatching { wm.removeView(it) } }
         vdisplay?.release()
         reader?.close()
         projection?.stop()
@@ -228,6 +231,8 @@ class OverlayService : Service() {
         val cal = store.calib ?: return run { setStatus("Chưa hiệu chỉnh: bấm Chỉnh trước") }
         if (TapService.instance == null) { setStatus("Chưa bật dịch vụ trợ năng (mở app Auto Bắn Khối để bật)"); return }
         if (store.palette.entries.isEmpty()) { setStatus("Chưa có bảng màu: bấm Màu để dạy"); return }
+        if (panelCovers(cal)) { setStatus("Lớp phủ đang che bàn chơi: nắm ⠿ kéo xuống dưới rồi ▶ lại"); return }
+        closeCheck()
         playing = true
         playBtn.text = "■"
         worker = Thread { playLoop(cal) }.apply { isDaemon = true; start() }
@@ -249,6 +254,7 @@ class OverlayService : Service() {
             if (rd.unknown.isNotEmpty() && waits > 6) {
                 // màu lạ kéo dài (không phải hoạt ảnh): khối mới hoặc ô trống chưa dạy
                 stopPlaying("Gặp ${Vision.cluster(rd.unknown).size} màu lạ: bấm Màu để dạy rồi ▶ lại")
+                main.post { showCheck(rd, cal, "Bot dừng vì gặp màu chưa học (dấu ?). Bấm Màu để dạy:") }
                 return
             }
             if (!rd.ready) {
@@ -262,7 +268,11 @@ class OverlayService : Service() {
             waits = 0
             val board = Board(cal.cols, cal.rows, Array(cal.cols) { rd.grid[it].copyOf() })
             val col = Bot.choose(board, rd.current, rd.next.takeIf { it > 0 })
-            if (col < 0) { stopPlaying("Hết nước đi sau $moves nước"); return }
+            if (col < 0) {
+                stopPlaying("Hết nước đi sau $moves nước")
+                main.post { showCheck(rd, cal, "Bot thấy không cột nào bắn được. Số dưới đây là bot đọc được, so với màn hình:") }
+                return
+            }
             val tap = TapService.instance ?: run { stopPlaying("Dịch vụ trợ năng bị tắt"); return }
             tap.tap(cal.columnX(col), cal.tapY())
             moves++
@@ -284,6 +294,7 @@ class OverlayService : Service() {
     @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
     private fun startCalibration() {
         stopPlaying()
+        closeCheck()
         panel?.visibility = View.GONE
         val pts = ArrayList<Pair<Float, Float>>()
         var cols = store.calib?.cols ?: 5
@@ -372,6 +383,7 @@ class OverlayService : Service() {
     private fun learn() {
         stopPlaying()
         val cal = store.calib ?: return run { setStatus("Bấm Chỉnh trước") }
+        closeCheck()
         panel?.visibility = View.INVISIBLE // không để lớp phủ lọt vào ảnh chụp
         main.postDelayed({
             Thread {
@@ -383,7 +395,8 @@ class OverlayService : Service() {
                     val rd = Vision.read(bmp, cal, pal)
                     val todo = Vision.cluster(rd.unknown)
                     if (todo.isEmpty()) {
-                        setStatus(if (rd.ready) "Đọc được hết bàn (${pal.entries.size} màu). Bấm ▶" else "Không có màu lạ, nhưng bàn chưa đọc đủ: thử lại khi bàn đứng yên")
+                        setStatus(if (rd.ready) "Đọc được hết bàn (${pal.entries.size} màu). Kiểm số trên bàn rồi bấm ▶" else "Không có màu lạ, nhưng bàn chưa đọc đủ: thử lại khi bàn đứng yên")
+                        showCheck(rd, cal, "Bot đọc bàn như sau. Ô trống phải là \"trống\", khối phải đúng số:")
                     } else askColor(bmp, cal, pal, todo, 0)
                 }
             }.start()
@@ -391,14 +404,16 @@ class OverlayService : Service() {
     }
 
     @SuppressLint("SetTextI18n")
-    private fun askColor(bmp: Bitmap, cal: Calib, pal: Palette, todo: List<Unknown>, i: Int) {
+    private fun askColor(bmp: Bitmap, cal: Calib, pal: Palette, todo: List<Pair<Unknown, Int>>, i: Int) {
         dialog?.let { runCatching { wm.removeView(it) } }; dialog = null
         if (i >= todo.size) {
             store.palette = pal
-            setStatus("Đã học ${pal.entries.size} màu. Bấm Màu lần nữa để kiểm, hoặc ▶ để chơi")
+            setStatus("Đã học ${pal.entries.size} màu")
+            showCheck(Vision.read(bmp, cal, pal), cal, "Đã học xong. Bot đọc bàn như sau, so với màn hình:")
             return
         }
-        val u = todo[i]
+        val u = todo[i].first
+        val count = todo[i].second
         // cắt vùng quanh điểm lạ, đánh dấu điểm lấy mẫu
         val half = (maxOf(cal.cellW, cal.cellH) * 0.9f).toInt().coerceAtLeast(dp(30))
         val x0 = (u.x.toInt() - half).coerceIn(0, bmp.width - 1)
@@ -423,7 +438,11 @@ class OverlayService : Service() {
                 addView(ImageView(context).apply { setImageBitmap(crop) }, LinearLayout.LayoutParams(dp(120), dp(120)))
                 addView(View(context).apply { setBackgroundColor(u.rgb) }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { leftMargin = dp(12) })
             })
-            addView(TextView(context).apply { text = "Vòng hồng là chỗ lấy màu. Ô trống của bàn thì bấm \"Ô trống\"."; setTextColor(Color.LTGRAY); textSize = 13f })
+            addView(TextView(context).apply {
+                text = (if (count >= 8) "Màu này có ở $count điểm trên bàn, thường là NỀN Ô TRỐNG.\n" else "") +
+                    "Vòng hồng là chỗ lấy màu. Nếu vòng nằm trên nền (không trên khối) thì bấm \"Ô trống\"."
+                setTextColor(if (count >= 8) Color.rgb(255, 228, 92) else Color.LTGRAY); textSize = 14f
+            })
             addView(input); addView(err)
             addView(LinearLayout(context).apply {
                 addView(button("Lưu") {
@@ -440,6 +459,83 @@ class OverlayService : Service() {
         wm.addView(box, params)
         dialog = box
         input.requestFocus()
+    }
+
+    // ---------- kiểm tra: vẽ lên từng ô số bot đọc được ----------
+
+    private fun panelCovers(cal: Calib): Boolean {
+        val p = panel ?: return false
+        if (p.visibility != View.VISIBLE || p.width == 0) return false
+        val loc = IntArray(2)
+        p.getLocationOnScreen(loc)
+        val r = RectF(loc[0].toFloat(), loc[1].toFloat(), (loc[0] + p.width).toFloat(), (loc[1] + p.height).toFloat())
+        return RectF.intersects(r, RectF(cal.left, cal.top, cal.right, cal.bottom)) ||
+            r.contains(cal.currentX, cal.currentY) || r.contains(cal.nextX, cal.nextY)
+    }
+
+    private fun closeCheck() {
+        checkViews.forEach { runCatching { wm.removeView(it) } }
+        checkViews.clear()
+    }
+
+    @SuppressLint("SetTextI18n")
+    private fun showCheck(rd: Reading, cal: Calib, title: String) {
+        closeCheck()
+        val loc = IntArray(2)
+        val box = Paint(Paint.ANTI_ALIAS_FLAG)
+        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; isFakeBoldText = true }
+        fun tag(c: Canvas, x: Float, y: Float, s: String, color: Int) {
+            txt.textSize = minOf(cal.cellW, cal.cellH) * 0.26f
+            val w = txt.measureText(s) / 2 + dp(6)
+            val h = txt.textSize * 0.75f + dp(4)
+            box.color = Color.argb(215, 0, 0, 0)
+            c.drawRoundRect(x - w, y - h, x + w, y + h, dp(6).toFloat(), dp(6).toFloat(), box)
+            txt.color = color
+            c.drawText(s, x, y + txt.textSize * 0.35f, txt)
+        }
+        val drawing = object : View(this) {
+            override fun onDraw(c: Canvas) {
+                getLocationOnScreen(loc)
+                val ox = loc[0].toFloat(); val oy = loc[1].toFloat()
+                for (col in 0 until cal.cols) for (r in 0 until cal.rows) {
+                    val v = rd.grid[col][if (cal.stickTop) r else cal.rows - 1 - r]
+                    val (s, color) = when {
+                        v < 0 -> "?" to Color.rgb(255, 110, 110)
+                        v == 0L -> "trống" to Color.rgb(150, 160, 180)
+                        else -> label(v) to Color.rgb(255, 228, 92)
+                    }
+                    tag(c, cal.columnX(col) - ox, cal.top + (r + 0.5f) * cal.cellH - oy, s, color)
+                }
+                tag(c, cal.currentX - ox, cal.currentY - oy, "đang: " + (if (rd.current > 0) label(rd.current) else "?"), Color.rgb(120, 230, 140))
+                tag(c, cal.nextX - ox, cal.nextY - oy + cal.cellH * 0.45f, "tiếp: " + (if (rd.next > 0) label(rd.next) else "—"), Color.rgb(120, 230, 140))
+            }
+        }
+        val dp0 = overlayParams(-1, -1).apply { flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS }
+        wm.addView(drawing, dp0)
+        checkViews.add(drawing)
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(8))
+            background = GradientDrawable().apply { setColor(Color.argb(240, 33, 24, 44)); cornerRadius = dp(14).toFloat() }
+            addView(TextView(context).apply { text = title; setTextColor(Color.WHITE); textSize = 14f })
+            addView(TextView(context).apply {
+                text = "Bảng màu: " + store.palette.entries.groupBy { it.value }.keys.sorted().joinToString(", ") { if (it == 0L) "trống" else label(it) }
+                setTextColor(Color.LTGRAY); textSize = 12f
+            })
+            addView(LinearLayout(context).apply {
+                addView(button("Đóng") { closeCheck() })
+                addView(button("Xoá màu, dạy lại") {
+                    store.palette = Palette()
+                    closeCheck()
+                    setStatus("Đã xoá bảng màu. Đang dạy lại…")
+                    learn()
+                })
+            })
+        }
+        val bp = overlayParams(-1, -2).apply { gravity = Gravity.BOTTOM; horizontalMargin = 0.03f; y = dp(8) }
+        wm.addView(bar, bp)
+        checkViews.add(bar)
     }
 
     companion object {
