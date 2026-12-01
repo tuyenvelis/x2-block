@@ -9,7 +9,7 @@ function game(cols, current, extra = {}) {
   const g = new MergeGame({ rng: () => 0 });
   const grid = empty();
   for (const [c, vals] of Object.entries(cols)) vals.forEach((v, r) => (grid[c][r] = v));
-  g.load({ grid, current, next: 2, score: 0, best: 0, over: false, maxExp: 6, minExp: 1, ...extra });
+  g.load({ grid, current, next: 2, score: 0, best: 0, over: false, maxExp: 6, ...extra });
   return g;
 }
 
@@ -66,27 +66,42 @@ test("game over when no column can take the next value", () => {
   // exponents 3 + (5r + c) mod 9: neighbours always differ, so nothing merges
   for (let c = 0; c < COLS; c++) cols[c] = Array.from({ length: ROWS }, (_, r) => 2 ** (3 + ((5 * r + c) % 9)));
   cols[4][ROWS - 1] = 2; // only column 4 accepts a 2
-  const g = game(cols, 2);
+  const g = game(cols, 2, { maxExp: 11 }); // board already holds 2048: no milestone on this drop
   g.next = 16; // bottoms are now 64, 128, 256, 8, 4: no column takes 16
   g.drop(4);
   assert.equal(g.over, true);
 });
 
-test("spawn pool grows with the biggest tile, capped at 64", () => {
+test("spawn pool: a milestone unlocks one value; past six values it also retires the lowest", () => {
   const g = new MergeGame({ rng: () => 0.999 });
-  assert.deepEqual(g.spawnRange(), [1, 3]);
-  g.maxExp = 8; assert.deepEqual(g.spawnRange(), [1, 5]);
-  g.maxExp = 15; assert.deepEqual(g.spawnRange(), [1, 6]);
-  g.minExp = 5; assert.deepEqual(g.spawnRange(), [5, 7]);
+  assert.deepEqual(g.spawnRange(), [1, 3]); // 2, 4, 8
+  assert.deepEqual(g.spawnRange(7), [1, 4]); // 128 unlocks 16
+  assert.deepEqual(g.spawnRange(9), [1, 6]); // 512 unlocks 64: 2..64
+  assert.deepEqual(g.spawnRange(11), [1, 6]); // 1024 and 2048: no change
+  assert.deepEqual(g.spawnRange(12), [2, 7]); // 4096 unlocks 128, retires 2
+  assert.deepEqual(g.spawnRange(13), [3, 8]); // 8192 unlocks 256, retires 4
 });
 
-test("reaching 4096 clears every 2 from the board", () => {
-  const g = game({ 0: [2048], 1: [2048], 2: [2, 8] }, 2048, { maxExp: 11 });
-  g.drop(0); // 2048 + 2048 -> 4096 at (0,0)? shot lands at (0,1): absorbs 2048 above -> 4096
+test("reaching 128 is a milestone that unlocks 16 and retires nothing", () => {
+  const g = game({ 0: [64], 3: [2] }, 64, { maxExp: 6 });
+  const steps = g.drop(0);
+  const m = steps.find((s) => s.type === "milestone");
+  assert.deepEqual([m.milestone, m.unlocked, m.removed, m.gone], [128, [16], [], []]);
+  assert.equal(g.snapshot().grid[3][0], 2);
+});
+
+test("reaching 4096 unlocks 128, retires 2, clears every 2 and the column closes the gap", () => {
+  const g = game({ 0: [2048], 2: [16, 2, 8], 4: [2] }, 2048, { maxExp: 11 });
+  g.next = 2; // a queued 2 is redrawn from the new pool
+  const steps = g.drop(0);
+  const m = steps.find((s) => s.type === "milestone");
+  assert.deepEqual([m.milestone, m.unlocked, m.removed, m.gone.length], [4096, [128], [2], 2]);
+  assert.ok(steps.some((x) => x.type === "fall"));
   const s = g.snapshot();
-  assert.equal(g.minExp, 2);
-  assert.equal(s.grid[2][0], 8); // the 2 is gone and 8 rose to the top
+  assert.deepEqual(s.grid[2].slice(0, 3), [16, 8, 0]); // the 2 is gone and 8 moved up into its place
+  assert.equal(s.grid[4][0], 0);
   assert.ok(s.current >= 4 && s.next >= 4);
+  assert.deepEqual(g.spawnRange(), [2, 7]);
 });
 
 test("random games never break the rules", () => {
@@ -126,4 +141,5 @@ test("labels shorten big numbers", () => {
   assert.equal(label(524288), "512K");
   assert.equal(label(2 ** 30), "1B");
   assert.equal(label(2 ** 51), "2P");
+  assert.equal(label(2 ** 95), "2^95");
 });

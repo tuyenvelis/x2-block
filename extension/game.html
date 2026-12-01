@@ -55,6 +55,13 @@ h1 span{color:var(--aim)}
 #board:focus{outline:none}
 .float{position:absolute;z-index:3;pointer-events:none;font-weight:800;color:#fff;font-size:20px;white-space:nowrap;animation:up .8s ease-out forwards;paint-order:stroke;-webkit-text-stroke:5px #21182c}
 @keyframes up{from{opacity:1;transform:translate(-50%,0)}to{opacity:0;transform:translate(-50%,-48px)}}
+#mile{position:absolute;left:50%;top:32%;transform:translate(-50%,-50%);z-index:4;background:var(--bg);border:3px solid var(--aim);border-radius:16px;padding:10px 16px;text-align:center;width:max-content;max-width:calc(100% - 24px);box-shadow:0 8px 0 rgba(0,0,0,.3);pointer-events:none}
+#mile.in{animation:mile .25s cubic-bezier(.3,1.6,.5,1)}
+#mile b{display:block;font-size:26px;line-height:1.1;color:var(--aim)}
+#mileRow{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;margin-top:6px;font-size:15px;color:var(--ink)}
+.chip{position:relative;width:40px;height:32px;padding:0;transition:none}
+.chip i{font-size:15px;border-radius:8px}
+@keyframes mile{from{transform:translate(-50%,-50%) scale(.6);opacity:0}to{transform:translate(-50%,-50%) scale(1);opacity:1}}
 #over{position:absolute;inset:0;border-radius:20px;background:rgba(33,24,44,.88);display:grid;place-content:center;text-align:center;gap:8px;z-index:5}
 #over h2{margin:0;font-size:40px;line-height:1}
 #over p{margin:0;color:var(--muted)}
@@ -82,6 +89,7 @@ footer{display:flex;gap:10px;align-items:center;justify-content:space-between;co
       <div class="lane"></div><div class="lane"></div><div class="lane"></div><div class="lane"></div><div class="lane"></div>
       <div id="rail"></div>
     </div>
+    <div id="mile" hidden role="status"><b id="mileTitle"></b><div id="mileRow"></div></div>
     <div id="over" hidden><h2>Hết chỗ!</h2><p id="overMsg"></p><div><button id="again">Chơi lại</button></div></div>
   </div>
   <footer><span id="hint">Chạm cột để bắn · ←/→ + Space · phím 1–5</span><div class="btns"><button id="auto">▶ Tự chơi</button><button class="ghost" id="speed" title="Tốc độ bot">1×</button><button class="ghost" id="restart">Ván mới</button></div></footer>

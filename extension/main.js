@@ -53,6 +53,18 @@ function hud() {
   $("over").hidden = !game.over;
   if (game.over) $("overMsg").textContent = `${game.score.toLocaleString("vi-VN")} điểm · khối lớn nhất ${label(Math.max(...game.tiles().map((t) => t.v)))}`;
 }
+// Milestone banner: the new biggest tile, the value it unlocks and the one it retires.
+function chip(v) { const el = document.createElement("div"); el.append(document.createElement("i")); paint(el, v); el.classList.add("chip"); return el; }
+async function showMilestone(m) {
+  const box = $("mile");
+  $("mileTitle").textContent = `Mốc mới ${label(m.milestone)}!`;
+  const row = $("mileRow"); row.replaceChildren();
+  row.append("Mở khối", ...m.unlocked.map(chip));
+  if (m.removed.length) row.append(" · Loại khối", ...m.removed.map(chip));
+  box.hidden = false; box.classList.remove("in"); void box.offsetWidth; box.classList.add("in");
+  await wait(1500);
+  box.hidden = true;
+}
 const wait = (ms) => new Promise((r) => setTimeout(r, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ms / speed));
 function floatText(text, c, r) {
   const f = document.createElement("div"); f.className = "float"; f.textContent = text;
@@ -91,10 +103,10 @@ async function shoot(c) {
         await wait(110);
       } else if (s.type === "fall") {
         sync(s.tiles); await wait(130);
-      } else if (s.type === "clear") {
+      } else if (s.type === "milestone") {
+        await showMilestone(s);
         for (const id of s.gone) els.get(id)?.classList.add("gone");
-        floatText("Dọn khối nhỏ!", 2, 3);
-        await wait(260); sync(s.tiles);
+        await wait(s.gone.length ? 280 : 0); sync(s.tiles);
       }
     }
     if (combo >= 2) floatText(`Combo ×${combo}`, 2, 2);

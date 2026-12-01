@@ -4,6 +4,11 @@ Game ghép số kiểu "bắn khối nhân đôi" chạy trên trình duyệt. B
 chạm khối cùng giá trị thì gộp lại và nhân đôi (chạm 2 khối → ×4, 3 khối → ×8), kéo theo phản ứng dây chuyền.
 Hết chỗ là thua.
 
+**Mở mốc:** mỗi khi khối lớn nhất lập mốc mới (128, 256, 512, rồi từ 4096 cứ mỗi lần nhân đôi), game mở thêm một
+khối giá trị cao hơn để bắn. Khi đã có 6 loại khối thì mỗi mốc cũng loại khối thấp nhất: khối đó thôi không ra nữa,
+mọi khối đó trên bàn bị xóa và các khối cùng cột dồn lên lấp chỗ (có thể ghép tiếp). Bảng mốc đầy đủ trong
+`games/x2/GAME.md`.
+
 ## Chơi
 
 ```bash
@@ -39,15 +44,9 @@ node scripts/bot.mjs 20 2     # 20 ván, nhìn trước 2 nước
 node scripts/bot.mjs 6 3      # nhìn trước 3 nước (lấy trung bình trên khối thứ ba chưa biết), chậm hơn nhiều
 ```
 
-Kết quả đo được (seed 1–10 và 1–6, giới hạn 20.000 nước/ván):
-
-| Bot | Ván | Khối lớn nhất | Ván tốt nhất |
-|---|---|---|---|
-| nhìn 2 nước | 10 | từ 16K đến 512M (2^29); một nửa số ván dừng ở 16K–64K | 10.288 nước, ≈ 20 tỷ điểm |
-| nhìn 3 nước | 6 | từ 128M đến 2P (2^51); 4/6 ván chạm giới hạn 20.000 nước mà chưa thua | ≈ 6·10^16 điểm |
-
-Với luật hiện tại, bot nhìn 3 nước gần như chơi mãi không thua: luật "dọn khối nhỏ" (đạt 4096 thì xóa hết khối 2, ...)
-liên tục giải phóng chỗ trên bàn. Muốn game có điểm dừng thì phải siết luật này hoặc khoảng sinh khối trong `GAME.md`.
+Kết quả đo được với luật mở mốc (seed 1–20, bot nhìn 2 nước, giới hạn 20.000 nước/ván): cả 20 ván đều thua
+trước giới hạn, trung bình khoảng 6.300 nước. Khối lớn nhất từ 128K (2^17, ván ngắn nhất 1.733 nước) đến **8Z (2^73)**
+(ván dài nhất 9.783 nước). Từ mức khoảng 9 triệu tỷ điểm (2^53) trở lên, điểm số chỉ còn gần đúng vì là số JavaScript thường.
 
 ## Cấu trúc (theo rea-games)
 

@@ -2,9 +2,9 @@
 // cells[c][r] holds a tile {id, v} or null. r = 0 is the top row; tiles stick to the top.
 export const COLS = 5;
 export const ROWS = 7;
-export const MAX_SPAWN_EXP = 6; // 64
-export const MIN_SPAWN_SPAN = 3; // at least three values in the spawn pool
-export const CLEAR_AFTER = 10; // values more than 10 doublings below the biggest tile stop spawning
+export const POOL_SIZE = 6; // at most six values in the spawn pool
+export const EARLY_GAP = 3; // early game: 2^e joins the pool when the biggest tile reaches 2^(e+3), up to 64
+export const LATE_GAP = 5; // after that: one new value per doubling from 4096 on, 1/32 of the biggest tile
 
 const log2 = (v) => Math.round(Math.log2(v));
 
@@ -20,16 +20,17 @@ export class MergeGame {
     this.nextId = 1;
     this.score = 0;
     this.maxExp = 1;
-    this.minExp = 1;
     this.over = false;
     this.current = this.spawn();
     this.next = this.spawn();
   }
 
-  // Spawn pool: exponents minExp..hi, hi = clamp(maxExp - 3, 3, 6) and at least minExp + 2.
-  spawnRange() {
-    const hi = Math.max(Math.min(Math.max(this.maxExp - 3, MIN_SPAWN_SPAN), MAX_SPAWN_EXP), this.minExp + MIN_SPAWN_SPAN - 1);
-    return [this.minExp, hi];
+  // Spawn pool: exponents lo..hi. hi = max(3, min(maxExp - 3, 6), maxExp - 5); lo = max(1, hi - 5).
+  // A milestone (new biggest tile) that raises hi unlocks one higher value; once the pool holds
+  // six values, each unlock also retires the lowest one.
+  spawnRange(maxExp = this.maxExp) {
+    const hi = Math.max(3, Math.min(maxExp - EARLY_GAP, 6), maxExp - LATE_GAP);
+    return [Math.max(1, hi - POOL_SIZE + 1), hi];
   }
 
   spawn() {
@@ -78,22 +79,28 @@ export class MergeGame {
     }
     this.resolve(active, steps);
 
-    // Progression: a new biggest tile can push small values out of the spawn pool and off the board.
-    const top = Math.max(1, ...this.tiles().map((t) => log2(t.v)));
-    if (top > this.maxExp) this.maxExp = top;
-    const minExp = Math.max(1, this.maxExp - CLEAR_AFTER);
-    if (minExp > this.minExp) {
-      this.minExp = minExp;
+    // Milestones: a new biggest tile can unlock higher values and retire the lowest ones,
+    // which also leave the board. Clearing can cause merges that reach the next milestone, so loop.
+    for (;;) {
+      const top = Math.max(1, ...this.tiles().map((t) => log2(t.v)));
+      if (top <= this.maxExp) break;
+      const [lo0, hi0] = this.spawnRange();
+      this.maxExp = top;
+      const [lo, hi] = this.spawnRange();
+      if (hi === hi0) continue;
       const gone = [];
       for (let cc = 0; cc < COLS; cc++) for (let r = 0; r < ROWS; r++) {
         const t = this.cells[cc][r];
-        if (t && log2(t.v) < minExp) { gone.push(t.id); this.cells[cc][r] = null; }
+        if (t && log2(t.v) < lo) { gone.push(t.id); this.cells[cc][r] = null; }
       }
+      const range = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => 2 ** (a + i));
+      steps.push({ type: "milestone", milestone: 2 ** top, unlocked: range(hi0 + 1, hi), removed: range(lo0, lo - 1), gone, tiles: this.tiles() });
       if (gone.length) {
-        steps.push({ type: "clear", gone, tiles: this.tiles() });
-        this.resolve(this.settle(), steps);
+        const moved = this.settle(); // tiles below a removed one move up to fill the gap
+        if (moved.length) steps.push({ type: "fall", tiles: this.tiles() });
+        this.resolve(moved, steps);
       }
-      if (log2(this.next) < minExp) this.next = this.spawn();
+      if (log2(this.next) < lo) this.next = this.spawn();
     }
 
     this.current = this.next;
@@ -157,12 +164,12 @@ export class MergeGame {
   }
 
   save() {
-    return { ...this.snapshot(), maxExp: this.maxExp, minExp: this.minExp };
+    return { ...this.snapshot(), maxExp: this.maxExp };
   }
 
   load(s) {
     this.cells = s.grid.map((col) => col.map((v) => (v ? { id: this.nextId++, v } : null)));
-    Object.assign(this, { current: s.current, next: s.next, score: s.score, best: Math.max(this.best, s.best || 0), over: s.over, maxExp: s.maxExp ?? 1, minExp: s.minExp ?? 1 });
+    Object.assign(this, { current: s.current, next: s.next, score: s.score, best: Math.max(this.best, s.best || 0), over: s.over, maxExp: s.maxExp ?? 1 });
     this.nextId = this.nextId || 1;
   }
 }
@@ -171,6 +178,7 @@ export class MergeGame {
 const UNITS = ["", "K", "M", "B", "T", "P", "E", "Z", "Y"];
 export const label = (v) => {
   const e = Math.round(Math.log2(v));
-  const k = e < 14 ? 0 : Math.min(Math.floor(e / 10), UNITS.length - 1);
+  if (e >= 10 * UNITS.length) return "2^" + e;
+  const k = e < 14 ? 0 : Math.floor(e / 10);
   return 2 ** (e - 10 * k) + UNITS[k];
 };
