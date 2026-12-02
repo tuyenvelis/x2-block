@@ -20,6 +20,7 @@ import android.widget.TextView
 class MainActivity : Activity() {
     private lateinit var overlayStatus: TextView
     private lateinit var tapStatus: TextView
+    private lateinit var crashBox: TextView
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
@@ -35,6 +36,11 @@ class MainActivity : Activity() {
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; setOnClickListener { f() } }
 
         col.addView(title("Auto Bắn Khối"))
+        crashBox = TextView(this).apply {
+            textSize = 13f; setTextColor(Color.rgb(160, 30, 30)); setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundColor(Color.rgb(255, 228, 225)); visibility = android.view.View.GONE
+        }
+        col.addView(crashBox)
         col.addView(body("Bot tự chơi game bắn khối ghép số (kiểu X2 Blocks) đã cài trên máy. Nó nhìn màn hình, đọc các khối theo màu, chọn cột tốt nhất (nhìn trước 2 khối) và tự chạm. Ứng dụng không cần mạng và không gửi dữ liệu đi đâu."))
 
         col.addView(title("1. Hiện trên ứng dụng khác"))
@@ -77,6 +83,10 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         overlayStatus.text = if (Settings.canDrawOverlays(this)) "✓ Đã cho phép" else "✗ Chưa cho phép: bấm nút dưới, bật \"Auto Bắn Khối\""
+        CrashLog.takeReport(this, isOverlayRunning())?.let {
+            crashBox.text = "Lần chạy trước lớp phủ bị tắt đột ngột. Gửi đoạn này (hoặc file crash-… trong Download/AutoBanKhoi) cho người làm app:\n\n$it"
+            crashBox.visibility = android.view.View.VISIBLE
+        }
         tapStatus.text = if (tapEnabled()) "✓ Đã bật" else "✗ Chưa bật: vào Trợ năng → Ứng dụng đã cài → \"Auto Bắn Khối: chạm tự động\" → Bật"
     }
 
@@ -96,4 +106,10 @@ class MainActivity : Activity() {
     }
 
     companion object { const val REQ_CAPTURE = 7 }
+
+    @Suppress("DEPRECATION")
+    private fun isOverlayRunning(): Boolean {
+        val am = getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager
+        return am.getRunningServices(50).any { it.service.className == OverlayService::class.java.name }
+    }
 }

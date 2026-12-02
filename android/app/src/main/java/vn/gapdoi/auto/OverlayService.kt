@@ -72,6 +72,11 @@ class OverlayService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        CrashLog.install(this)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
         if (projection != null) return START_NOT_STICKY
@@ -91,14 +96,16 @@ class OverlayService : Service() {
         startCapture()
         showPanel()
         setStatus("Đang nạp bộ đọc chữ…")
+        CrashLog.running(this, true)
         Thread {
-            val ok = ocr.warmUp()
+            val ok = runCatching { ocr.warmUp() }.getOrDefault(false)
             setStatus(if (!ok) "Bộ đọc chữ chưa nạp được: ${ocr.lastError}" else if (store.calib == null) "Mở game, bấm Chỉnh" else "Sẵn sàng: bấm ▶")
         }.start()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        CrashLog.running(this, false)
         stopPlaying("Đã tắt") // lưu nhật ký nếu đang chơi
         runCatching { ocr.close() }
         (listOfNotNull(panel, calibView, dialog) + checkViews).forEach { runCatching { wm.removeView(it) } }
@@ -239,7 +246,10 @@ class OverlayService : Service() {
         panel = p
     }
 
-    private fun setStatus(s: String) = main.post { status.text = s }
+    private fun setStatus(s: String) {
+        CrashLog.step(this, s) // nhớ bước cuối, để biết app tắt đột ngột ở đâu
+        main.post { if (::status.isInitialized) status.text = s }
+    }
 
     private fun speedLabel() = when (store.tapDelayMs) { 1100L -> "Chậm"; 300L, 450L -> "Nhanh"; else -> "Vừa" }
     private fun cycleSpeed() {
@@ -258,7 +268,12 @@ class OverlayService : Service() {
         closeCheck()
         playing = true
         playBtn.text = "■"
-        worker = Thread { playLoop(cal) }.apply { isDaemon = true; start() }
+        worker = Thread {
+            try { playLoop(cal) } catch (e: Throwable) {
+                log?.note("lỗi: ${e.javaClass.simpleName}: ${e.message}")
+                stopPlaying("Bot gặp lỗi và đã dừng: ${e.javaClass.simpleName}: ${e.message?.take(80)}")
+            }
+        }.apply { isDaemon = true; start() }
     }
 
     private fun stopPlaying(msg: String? = null) {
@@ -578,9 +593,9 @@ class OverlayService : Service() {
         panel?.visibility = View.INVISIBLE
         main.postDelayed({
             Thread {
-                if (!ocr.ready) { setStatus("Đang nạp bộ đọc chữ…"); ocr.warmUp() }
+                if (!ocr.ready) { setStatus("Đang nạp bộ đọc chữ…"); runCatching { ocr.warmUp() } }
                 val bmp = grabFresh()
-                val rd = bmp?.let { ocr.read(it, cal) }
+                val rd = bmp?.let { runCatching { ocr.read(it, cal) }.onFailure { e -> setStatus("Lỗi khi đọc bàn: ${e.javaClass.simpleName}: ${e.message?.take(80)}") }.getOrNull() }
                 main.post {
                     panel?.visibility = View.VISIBLE
                     if (rd == null) { setStatus("Chưa chụp được màn hình"); return@post }

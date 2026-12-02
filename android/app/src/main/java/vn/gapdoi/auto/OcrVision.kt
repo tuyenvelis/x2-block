@@ -21,7 +21,7 @@ import kotlin.math.abs
  * Phải gọi trên luồng nền (chờ ML Kit đồng bộ).
  */
 class OcrVision {
-    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val colorMemory = Palette() // màu → số, tự học từ OCR
     private val conflicted = ArrayList<Int>() // màu từng ứng với 2 số khác nhau: không tin
 
@@ -45,13 +45,15 @@ class OcrVision {
             c.drawText("64", 20f, 32f, android.graphics.Paint().apply { color = Color.WHITE; textSize = 28f })
         }
         return try {
-            Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 20, TimeUnit.SECONDS)
+            synchronized(this) { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 20, TimeUnit.SECONDS) }
             ready = true; true
-        } catch (e: Exception) {
-            lastError = "nạp bộ đọc chữ: " + (e.cause ?: e).let { "${it.javaClass.simpleName}: ${it.message}" }.take(120)
+        } catch (e: Throwable) {
+            lastError = "nạp bộ đọc chữ: " + describe(e)
             false
         }
     }
+
+    private fun describe(e: Throwable) = (e.cause ?: e).let { "${it.javaClass.simpleName}: ${it.message}" }.take(160)
 
     private fun ocr(bmp: Bitmap, crop: Rect, scale: Float = 1f): List<Found> {
         val r = Rect(crop).apply { intersect(0, 0, bmp.width, bmp.height) }
@@ -59,12 +61,13 @@ class OcrVision {
         var img = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
         if (scale != 1f) img = Bitmap.createScaledBitmap(img, (r.width() * scale).toInt(), (r.height() * scale).toInt(), true)
         calls++
+        // bắt cả Error (thiếu thư viện, hết bộ nhớ…): để lọt ra là app tắt, lớp phủ biến mất
         val text = try {
-            Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 6, TimeUnit.SECONDS)
+            synchronized(this) { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 6, TimeUnit.SECONDS) }
         } catch (e: java.util.concurrent.TimeoutException) {
             timeouts++; lastError = "quá 6 giây"; return emptyList()
-        } catch (e: Exception) {
-            failures++; lastError = (e.cause ?: e).let { "${it.javaClass.simpleName}: ${it.message}" }.take(120); return emptyList()
+        } catch (e: Throwable) {
+            failures++; lastError = describe(e); return emptyList()
         }
         val out = ArrayList<Found>()
         fun toScreen(b: Rect) = Rect((r.left + b.left / scale).toInt(), (r.top + b.top / scale).toInt(), (r.left + b.right / scale).toInt(), (r.top + b.bottom / scale).toInt())
@@ -256,5 +259,5 @@ class OcrVision {
         return Reading(grid, slots[0], slots[1], unknown, popup, words)
     }
 
-    fun close() = recognizer.close()
+    fun close() { runCatching { recognizer.close() } }
 }
