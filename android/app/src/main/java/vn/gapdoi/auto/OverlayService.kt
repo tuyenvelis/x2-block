@@ -340,6 +340,10 @@ class OverlayService : Service() {
                     else -> "cột có lỗ hổng"
                 }
                 notReady[why] = (notReady[why] ?: 0) + 1
+                // chưa quyết được nước sau 3 s: nói rõ đang kẹt vì gì
+                val waited = System.currentTimeMillis() - readStart
+                if (waited > 3000 && reads % 3 == 0) setStatus("Chưa đi được ${waited / 1000}s: $why · đọc chữ ${ocr.cycleCalls} lần %.1fs".format(ocr.cycleMs / 1000.0) +
+                    (if (ocr.cycleTimeouts > 0) ", ${ocr.cycleTimeouts} quá hạn" else "") + (ocr.lastError?.let { " · lỗi: $it" } ?: ""))
             }
             if (rd.unknown.isNotEmpty() && waits > 6) {
                 // ô không đọc được kéo dài, hoặc có bảng che (LEVEL UP, 2X…): thử bấm nút đã dạy

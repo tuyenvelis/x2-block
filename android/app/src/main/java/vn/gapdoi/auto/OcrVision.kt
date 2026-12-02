@@ -71,9 +71,11 @@ class OcrVision {
         val t0 = System.currentTimeMillis()
         // bắt cả Error (thiếu thư viện, hết bộ nhớ…): để lọt ra là app tắt, lớp phủ biến mất
         val text = try {
-            synchronized(this) { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 3, TimeUnit.SECONDS) }
+            // Chờ tới 15 s: bỏ ngang một lượt không huỷ được việc ML Kit đang làm, lượt sau phải xếp hàng sau nó,
+            // nên timeout ngắn làm các lượt dồn ứ rồi lượt nào cũng quá hạn (bot đứng im).
+            synchronized(this) { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 15, TimeUnit.SECONDS) }
         } catch (e: java.util.concurrent.TimeoutException) {
-            timeouts++; cycleTimeouts++; lastError = "quá 3 giây"; return emptyList()
+            timeouts++; cycleTimeouts++; lastError = "quá 15 giây"; return emptyList()
         } catch (e: Throwable) {
             failures++; lastError = describe(e); return emptyList()
         } finally {
@@ -95,6 +97,12 @@ class OcrVision {
         }
         return out
     }
+
+    /**
+     * Tỉ lệ thu/phóng ảnh trước khi OCR: đưa một ô về cao ~72 px (chữ số ~30 px, đủ cho ML Kit). Ảnh nhỏ thì OCR
+     * nhanh hơn nhiều; trước đây ảnh bị phóng to 1,2–2,5 lần, mỗi lượt đọc chậm tới vài giây trên giả lập.
+     */
+    private fun cellScale(cal: Calib) = (72f / cal.cellH.coerceAtLeast(1f)).coerceIn(0.3f, 2f)
 
     private fun bright(rgb: Int) = maxOf(Color.red(rgb), Color.green(rgb), Color.blue(rgb)) >= 95
 
@@ -178,7 +186,7 @@ class OcrVision {
         if (f == null) {
             // đọc riêng ô này, phóng to (chữ số đơn lẻ hay bị bỏ sót khi đọc cả bàn)
             lastOcrCalls++
-            f = ocr(bmp, cell, scale = 160f / cal.cellH.coerceAtLeast(1f)).filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }
+            f = ocr(bmp, cell, scale = cellScale(cal)).filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }
         }
         var v = f?.value
         // ô vừa đổi không thể nhỏ hơn khối nhỏ nhất game đang ra: OCR đã đánh rơi đơn vị ("8M" → "8")
@@ -202,7 +210,8 @@ class OcrVision {
         if (!bright(rgb)) return 0
         val rect = slotRect(cal, i)
         lastOcrCalls++
-        val f = ocr(bmp, rect, scale = (2.2f * 160f / rect.width()).coerceIn(1f, 4f))
+        // khối chờ to bằng một ô; khối kế tiếp nhỏ khoảng nửa ô nên cần phóng to gấp đôi để chữ đủ cỡ
+        val f = ocr(bmp, rect, scale = if (i == 0) cellScale(cal) else (cellScale(cal) * 2f).coerceAtMost(2.5f))
             .filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }
         val v = f?.value
         if (v != null) { slotText[i] = f.text; remember(rgb, v); return v }
@@ -231,7 +240,7 @@ class OcrVision {
         if (changed > 8) {
             val pad = (cal.cellW * 0.1f).toInt()
             lastOcrCalls++
-            found = ocr(bmp, Rect(cal.left.toInt() - pad, cal.top.toInt() - pad, cal.right.toInt() + pad, cal.bottom.toInt() + pad))
+            found = ocr(bmp, Rect(cal.left.toInt() - pad, cal.top.toInt() - pad, cal.right.toInt() + pad, cal.bottom.toInt() + pad), scale = cellScale(cal))
             popup = found.any { it.words }
             words = found.filter { it.words }.map { it.text }.distinct()
         }
