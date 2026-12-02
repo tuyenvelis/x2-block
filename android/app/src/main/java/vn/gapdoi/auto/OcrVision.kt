@@ -39,9 +39,12 @@ class OcrVision {
     var cycleMs = 0L; private set
     var cycleMaxMs = 0L; private set
     var cycleTimeouts = 0; private set
+    var enhancedHits = 0; private set // số ô đọc được nhờ tăng tương phản
+    var predictedFills = 0; private set // số ô không đọc được, lấy theo dự đoán
     fun resetCycle() { cycleCalls = 0; cycleMs = 0; cycleMaxMs = 0; cycleTimeouts = 0 }
 
-    fun stats() = "Bộ đọc chữ: ${if (ready) "sẵn sàng" else "chưa sẵn sàng"} · $calls lượt đọc, $timeouts quá hạn, $failures lỗi" +
+    fun stats() = "Bộ đọc chữ: ${if (ready) "sẵn sàng" else "chưa sẵn sàng"} · $calls lượt đọc, $timeouts quá hạn, $failures lỗi, " +
+        "$enhancedHits ô đọc nhờ tăng tương phản, $predictedFills ô lấy theo dự đoán" +
         (lastError?.let { " · lỗi gần nhất: $it" } ?: "")
 
     /** Nạp mô hình ngay khi bật (lần đọc đầu có thể mất nhiều giây trên giả lập). true nếu nạp xong. */
@@ -62,11 +65,32 @@ class OcrVision {
 
     private fun describe(e: Throwable) = (e.cause ?: e).let { "${it.javaClass.simpleName}: ${it.message}" }.take(160)
 
-    private fun ocr(bmp: Bitmap, crop: Rect, scale: Float = 1f): List<Found> {
+    /**
+     * Ảnh đen trắng làm nổi chữ, dùng khi đọc lần đầu thất bại. Nền = độ sáng trung vị của ô; chữ là phía lệch xa hơn
+     * (sáng hơn: chữ trắng trên khối đậm; tối hơn: chữ xám đậm trên khối nhạt như 16M xanh da trời). Chữ thành đen,
+     * nền thành trắng.
+     */
+    private fun binarizeText(src: Bitmap): Bitmap {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        val lum = IntArray(px.size) { val c = px[it]; (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100 }
+        val sorted = lum.sortedArray()
+        val med = sorted[sorted.size / 2]
+        val lo = sorted[sorted.size / 100]
+        val hi = sorted[sorted.size - 1 - sorted.size / 100]
+        val lightText = hi - med >= med - lo
+        val t = if (lightText) (med + hi) / 2 else (med + lo) / 2
+        for (i in px.indices) px[i] = if (if (lightText) lum[i] >= t else lum[i] <= t) Color.BLACK else Color.WHITE
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun ocr(bmp: Bitmap, crop: Rect, scale: Float = 1f, enhance: Boolean = false): List<Found> {
         val r = Rect(crop).apply { intersect(0, 0, bmp.width, bmp.height) }
         if (r.width() < 8 || r.height() < 8) return emptyList()
         var img = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
-        if (scale != 1f) img = Bitmap.createScaledBitmap(img, (r.width() * scale).toInt(), (r.height() * scale).toInt(), true)
+        if (scale != 1f) img = Bitmap.createScaledBitmap(img, (r.width() * scale).toInt().coerceAtLeast(8), (r.height() * scale).toInt().coerceAtLeast(8), true)
+        if (enhance) img = binarizeText(img)
         calls++; cycleCalls++
         val t0 = System.currentTimeMillis()
         // bắt cả Error (thiếu thư viện, hết bộ nhớ…): để lọt ra là app tắt, lớp phủ biến mất
@@ -188,6 +212,12 @@ class OcrVision {
             lastOcrCalls++
             f = ocr(bmp, cell, scale = cellScale(cal)).filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }
         }
+        if (f == null) {
+            // vẫn không ra: tăng tương phản (chữ trắng trên nền nhạt) rồi đọc lại
+            lastOcrCalls++
+            f = ocr(bmp, cell, scale = cellScale(cal), enhance = true).filter { it.value != null }.maxByOrNull { it.box.width() * it.box.height() }
+            if (f != null) enhancedHits++
+        }
         var v = f?.value
         // ô vừa đổi không thể nhỏ hơn khối nhỏ nhất game đang ra: OCR đã đánh rơi đơn vị ("8M" → "8")
         if (v != null && v < minPlausible) v = Numbers.recoverUnit(f!!.text, minPlausible)
@@ -222,7 +252,8 @@ class OcrVision {
      * minPlausible: khối nhỏ nhất game đang ra, từ các khối đã thấy (0 nếu chưa biết). Ngưỡng dùng thật là số lớn hơn
      * giữa nó và (khối chờ lớn nhất / 32); ô đọc ra nhỏ hơn ngưỡng là đọc sai.
      */
-    fun read(bmp: Bitmap, cal: Calib, minPlausible: Long = 0): Reading {
+    /** predicted: bàn bot dự đoán sau nước vừa đi (null nếu chưa có); ô không đọc được mà dự đoán có khối thì lấy số dự đoán. */
+    fun read(bmp: Bitmap, cal: Calib, minPlausible: Long = 0, predicted: Board? = null): Reading {
         lastOcrCalls = 0
         if (cal != cacheCal) {
             cacheCal = cal
@@ -268,6 +299,8 @@ class OcrVision {
                 // số đã nhớ vẫn dùng nếu ô không đổi, trừ khi nó dưới ngưỡng (khối đó đã bị loại: số nhớ là sai)
                 same(sigs[c][r], cellSig[c][r]) && (cellVal[c][r] == 0L || cellVal[c][r] >= maxOf(bound, 1)) -> cellVal[c][r]
                 else -> readCell(bmp, cal, c, r, found, bound)
+                    ?: predicted?.cells?.getOrNull(c)?.getOrNull(if (cal.stickTop) r else cal.rows - 1 - r)
+                        ?.takeIf { it > 0 && cellColor(bmp, cal, c, r).second }?.also { predictedFills++ }
             }
             grid[c][r] = v ?: -1
             if (!popup) { cellSig[c][r] = sigs[c][r]; cellVal[c][r] = v ?: -1 }

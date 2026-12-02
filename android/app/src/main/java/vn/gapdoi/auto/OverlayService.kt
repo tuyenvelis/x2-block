@@ -330,7 +330,7 @@ class OverlayService : Service() {
             } else movingSince = 0L
             // khối nhỏ nhất game đang ra (sau vài nước): ô vừa đổi không thể nhỏ hơn
             val minPlausible = if (spawned.size >= 6) spawned.min() else 0L
-            var rd = ocr.read(bmp, cal, minPlausible)
+            var rd = ocr.read(bmp, cal, minPlausible, predicted)
             reads++
             if (!rd.ready) {
                 val why = when {
@@ -381,7 +381,7 @@ class OverlayService : Service() {
                 val off = (0 until cal.cols).flatMap { c -> (0 until cal.rows).filter { r -> p.cells[c][r] != rd.grid[c][r] }.map { c to it } }
                 if (off.isNotEmpty()) {
                     off.forEach { (c, r) -> ocr.forget(c, if (cal.stickTop) r else cal.rows - 1 - r) }
-                    val again = ocr.read(bmp, cal, minPlausible)
+                    val again = ocr.read(bmp, cal, minPlausible, null)
                     if (again.ready) rd = again
                 }
                 log.check(moves, p, rd)
