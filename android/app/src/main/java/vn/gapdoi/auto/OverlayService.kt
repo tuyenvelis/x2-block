@@ -90,6 +90,11 @@ class OverlayService : Service() {
         }
         startCapture()
         showPanel()
+        setStatus("Đang nạp bộ đọc chữ…")
+        Thread {
+            val ok = ocr.warmUp()
+            setStatus(if (!ok) "Bộ đọc chữ chưa nạp được: ${ocr.lastError}" else if (store.calib == null) "Mở game, bấm Chỉnh" else "Sẵn sàng: bấm ▶")
+        }.start()
         return START_NOT_STICKY
     }
 
@@ -248,6 +253,7 @@ class OverlayService : Service() {
         val cal = store.calib ?: return run { setStatus("Chưa hiệu chỉnh: bấm Chỉnh trước") }
         if (TapService.instance == null) { setStatus("Chưa bật dịch vụ trợ năng (mở app Auto Bắn Khối để bật)"); return }
         if (panelCovers(cal)) { setStatus("Lớp phủ che bàn chơi: kéo ⠿ ra chỗ khác"); return }
+        if (!ocr.ready) { setStatus("Bộ đọc chữ chưa sẵn sàng, chờ vài giây rồi ▶ lại" + (ocr.lastError?.let { " ($it)" } ?: "")); return }
         if (store.legacyButtons > 0 && store.buttons.isEmpty()) setStatus("Nút dạy kiểu cũ bị bỏ qua: bấm Nút → Xoá hết nút → dạy lại")
         closeCheck()
         playing = true
@@ -572,6 +578,7 @@ class OverlayService : Service() {
         panel?.visibility = View.INVISIBLE
         main.postDelayed({
             Thread {
+                if (!ocr.ready) { setStatus("Đang nạp bộ đọc chữ…"); ocr.warmUp() }
                 val bmp = grabFresh()
                 val rd = bmp?.let { ocr.read(it, cal) }
                 main.post {
@@ -723,6 +730,7 @@ class OverlayService : Service() {
             setPadding(dp(14), dp(10), dp(14), dp(8))
             background = GradientDrawable().apply { setColor(Color.argb(240, 33, 24, 44)); cornerRadius = dp(14).toFloat() }
             addView(TextView(context).apply { text = title; setTextColor(Color.WHITE); textSize = 14f })
+            addView(TextView(context).apply { text = ocr.stats(); setTextColor(Color.LTGRAY); textSize = 11f })
             if (rd.words.isNotEmpty()) addView(TextView(context).apply {
                 text = "Chữ thấy trên bàn: " + rd.words.joinToString(" · ") { "\"$it\"" }
                 setTextColor(Color.rgb(255, 228, 92)); textSize = 12f

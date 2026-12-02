@@ -27,12 +27,45 @@ class OcrVision {
 
     class Found(val value: Long?, val words: Boolean, val box: Rect, val text: String)
 
+    // thống kê để hiện khi Kiểm: OCR hỏng thì mọi ô thành "?", cần biết là hỏng chứ không phải đọc sai
+    @Volatile var calls = 0; private set
+    @Volatile var timeouts = 0; private set
+    @Volatile var failures = 0; private set
+    @Volatile var lastError: String? = null; private set
+    @Volatile var ready = false; private set
+
+    fun stats() = "Bộ đọc chữ: ${if (ready) "sẵn sàng" else "chưa sẵn sàng"} · $calls lượt đọc, $timeouts quá hạn, $failures lỗi" +
+        (lastError?.let { " · lỗi gần nhất: $it" } ?: "")
+
+    /** Nạp mô hình ngay khi bật (lần đọc đầu có thể mất nhiều giây trên giả lập). true nếu nạp xong. */
+    fun warmUp(): Boolean {
+        val img = Bitmap.createBitmap(96, 48, Bitmap.Config.ARGB_8888).apply {
+            val c = android.graphics.Canvas(this)
+            c.drawColor(Color.BLACK)
+            c.drawText("64", 20f, 32f, android.graphics.Paint().apply { color = Color.WHITE; textSize = 28f })
+        }
+        return try {
+            Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 20, TimeUnit.SECONDS)
+            ready = true; true
+        } catch (e: Exception) {
+            lastError = "nạp bộ đọc chữ: " + (e.cause ?: e).let { "${it.javaClass.simpleName}: ${it.message}" }.take(120)
+            false
+        }
+    }
+
     private fun ocr(bmp: Bitmap, crop: Rect, scale: Float = 1f): List<Found> {
         val r = Rect(crop).apply { intersect(0, 0, bmp.width, bmp.height) }
         if (r.width() < 8 || r.height() < 8) return emptyList()
         var img = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
         if (scale != 1f) img = Bitmap.createScaledBitmap(img, (r.width() * scale).toInt(), (r.height() * scale).toInt(), true)
-        val text = runCatching { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 3, TimeUnit.SECONDS) }.getOrNull() ?: return emptyList()
+        calls++
+        val text = try {
+            Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 6, TimeUnit.SECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            timeouts++; lastError = "quá 6 giây"; return emptyList()
+        } catch (e: Exception) {
+            failures++; lastError = (e.cause ?: e).let { "${it.javaClass.simpleName}: ${it.message}" }.take(120); return emptyList()
+        }
         val out = ArrayList<Found>()
         fun toScreen(b: Rect) = Rect((r.left + b.left / scale).toInt(), (r.top + b.top / scale).toInt(), (r.left + b.right / scale).toInt(), (r.top + b.bottom / scale).toInt())
         for (block in text.textBlocks) for (line in block.lines) {
