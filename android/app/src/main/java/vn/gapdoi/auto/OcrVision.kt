@@ -34,6 +34,13 @@ class OcrVision {
     @Volatile var lastError: String? = null; private set
     @Volatile var ready = false; private set
 
+    // thống kê một chu kỳ (từ lúc bắt đầu đọc tới lúc quyết định một nước), để ghi nhật ký tốc độ
+    var cycleCalls = 0; private set
+    var cycleMs = 0L; private set
+    var cycleMaxMs = 0L; private set
+    var cycleTimeouts = 0; private set
+    fun resetCycle() { cycleCalls = 0; cycleMs = 0; cycleMaxMs = 0; cycleTimeouts = 0 }
+
     fun stats() = "Bộ đọc chữ: ${if (ready) "sẵn sàng" else "chưa sẵn sàng"} · $calls lượt đọc, $timeouts quá hạn, $failures lỗi" +
         (lastError?.let { " · lỗi gần nhất: $it" } ?: "")
 
@@ -60,14 +67,18 @@ class OcrVision {
         if (r.width() < 8 || r.height() < 8) return emptyList()
         var img = Bitmap.createBitmap(bmp, r.left, r.top, r.width(), r.height())
         if (scale != 1f) img = Bitmap.createScaledBitmap(img, (r.width() * scale).toInt(), (r.height() * scale).toInt(), true)
-        calls++
+        calls++; cycleCalls++
+        val t0 = System.currentTimeMillis()
         // bắt cả Error (thiếu thư viện, hết bộ nhớ…): để lọt ra là app tắt, lớp phủ biến mất
         val text = try {
-            synchronized(this) { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 6, TimeUnit.SECONDS) }
+            synchronized(this) { Tasks.await(recognizer.process(InputImage.fromBitmap(img, 0)), 3, TimeUnit.SECONDS) }
         } catch (e: java.util.concurrent.TimeoutException) {
-            timeouts++; lastError = "quá 6 giây"; return emptyList()
+            timeouts++; cycleTimeouts++; lastError = "quá 3 giây"; return emptyList()
         } catch (e: Throwable) {
             failures++; lastError = describe(e); return emptyList()
+        } finally {
+            val dt = System.currentTimeMillis() - t0
+            cycleMs += dt; if (dt > cycleMaxMs) cycleMaxMs = dt
         }
         val out = ArrayList<Found>()
         fun toScreen(b: Rect) = Rect((r.left + b.left / scale).toInt(), (r.top + b.top / scale).toInt(), (r.left + b.right / scale).toInt(), (r.top + b.bottom / scale).toInt())

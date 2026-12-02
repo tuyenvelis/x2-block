@@ -307,6 +307,8 @@ class OverlayService : Service() {
         var shotAt = 0L
         var readStart = 0L
         var movingSince = 0L // màn chuyển động liên tục từ lúc nào
+        var reads = 0 // số lần đọc bàn trong một chu kỳ quyết định
+        val notReady = LinkedHashMap<String, Int>() // lý do bàn chưa sẵn sàng, đếm theo chu kỳ
         while (playing) {
             val bmp = grabFresh() ?: run { Thread.sleep(200); null } ?: continue
             if (shotFrame != null) {
@@ -314,7 +316,7 @@ class OverlayService : Service() {
                 if (ocr.sameFrame(shotFrame, f) && System.currentTimeMillis() - shotAt < 2500) { Thread.sleep(60); continue }
                 shotFrame = null // game đã phản ứng (hoặc quá 2,5 s): đọc bàn như thường
             }
-            if (readStart == 0L) readStart = System.currentTimeMillis()
+            if (readStart == 0L) { readStart = System.currentTimeMillis(); ocr.resetCycle(); reads = 0; notReady.clear() }
             // màn còn đang chuyển động (hoạt ảnh bắn/ghép): chờ, không tốn OCR. So chữ ký màu, gần như tức thì.
             // Màn có thể chuyển động mãi (bảng Level up có luồng sáng xoay): quá 1,5 s thì thôi chờ, đọc luôn để
             // nhận ra bảng che và bấm nút đã dạy.
@@ -323,13 +325,22 @@ class OverlayService : Service() {
                 lastFrame = frame
                 if (movingSince == 0L) movingSince = System.currentTimeMillis()
                 val moving = System.currentTimeMillis() - movingSince
-                if (moving < 1500) { Thread.sleep(110); continue }
+                if (moving < 700) { Thread.sleep(110); continue }
                 if (moving > 4000) setStatus("Màn hình chuyển động liên tục ${moving / 1000}s: đang tìm nút đã dạy…")
             } else movingSince = 0L
             // khối nhỏ nhất game đang ra (sau vài nước): ô vừa đổi không thể nhỏ hơn
             val minPlausible = if (spawned.size >= 6) spawned.min() else 0L
             var rd = ocr.read(bmp, cal, minPlausible)
-            var ocrCalls = ocr.lastOcrCalls
+            reads++
+            if (!rd.ready) {
+                val why = when {
+                    rd.popup -> "bảng che"
+                    rd.unknown.isNotEmpty() -> "ô chưa đọc được"
+                    rd.current <= 0 -> "chưa đọc được khối chờ"
+                    else -> "cột có lỗ hổng"
+                }
+                notReady[why] = (notReady[why] ?: 0) + 1
+            }
             if (rd.unknown.isNotEmpty() && waits > 6) {
                 // ô không đọc được kéo dài, hoặc có bảng che (LEVEL UP, 2X…): thử bấm nút đã dạy
                 if (pressButton(bmp)) {
@@ -367,7 +378,6 @@ class OverlayService : Service() {
                 if (off.isNotEmpty()) {
                     off.forEach { (c, r) -> ocr.forget(c, if (cal.stickTop) r else cal.rows - 1 - r) }
                     val again = ocr.read(bmp, cal, minPlausible)
-                    ocrCalls += ocr.lastOcrCalls
                     if (again.ready) rd = again
                 }
                 log.check(moves, p, rd)
@@ -389,10 +399,15 @@ class OverlayService : Service() {
             before = board.copy(); shotValue = rd.current; shotCol = col
             predicted = board.copy().also { it.drop(col, rd.current) }
             moves++
-            log.move(moves, rd, col, predicted, depth, spawn, "\"ocr\":$ocrCalls,\"ms\":${System.currentTimeMillis() - readStart}")
+            val ms = System.currentTimeMillis() - readStart
+            val why = notReady.entries.joinToString(",") { "\"${it.key}\":${it.value}" }
+            log.move(moves, rd, col, predicted, depth, spawn,
+                "\"ms\":$ms,\"reads\":$reads,\"ocr\":${ocr.cycleCalls},\"ocrMs\":${ocr.cycleMs},\"ocrMaxMs\":${ocr.cycleMaxMs},\"timeouts\":${ocr.cycleTimeouts},\"notReady\":{$why}")
             shotFrame = frame; shotAt = System.currentTimeMillis(); readStart = 0L
             tap.tap(cal.columnX(col), cal.tapY())
-            setStatus("Nước $moves: bắn ${label(rd.current)} vào cột ${col + 1}" + if (rd.next > 0) " · tiếp ${label(rd.next)}" else "")
+            setStatus("Nước $moves: bắn ${label(rd.current)} vào cột ${col + 1}" + (if (rd.next > 0) " · tiếp ${label(rd.next)}" else "") +
+                " · %.1fs (đọc bàn $reads lần, đọc chữ ${ocr.cycleCalls} lần %.1fs".format(ms / 1000.0, ocr.cycleMs / 1000.0) +
+                (if (ocr.cycleTimeouts > 0) ", ${ocr.cycleTimeouts} quá hạn" else "") + ")")
             lastKey = null
             lastFrame = null
             movingSince = 0L
